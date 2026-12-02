@@ -354,18 +354,19 @@ function VariantGrid({ products }: { products: Product[] }) {
             </p>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-6">
+          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-6">
             {products.map((product) => (
   <div key={product._id} className="flex flex-col gap-2">
-    {/* Variant label above card — always reserve this space so cards align */}
+    {/* Variant label above card — always reserve this space so cards align.
+        One line each below 640px, or a wrapped label pushes its card down. */}
     <div className="flex flex-col gap-1 px-1 min-h-[2.5rem]">
       {product.variantLabel ? (
         <>
-          <span className="text-xs font-semibold text-[var(--color-brand-primary)] uppercase tracking-wider">
+          <span className="truncate text-xs font-semibold text-[var(--color-brand-primary)] uppercase tracking-wider sm:overflow-visible sm:whitespace-normal">
             {product.variantLabel}
           </span>
           {product.skinTypes && product.skinTypes.length > 0 && (
-            <span className="text-xs text-[var(--color-text-muted)]">
+            <span className="truncate text-xs text-[var(--color-text-muted)] sm:overflow-visible sm:whitespace-normal">
               For {product.skinTypes.slice(0, 2).map(toLabel).join(", ")} skin
             </span>
           )}
