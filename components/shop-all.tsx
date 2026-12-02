@@ -392,7 +392,7 @@ function ShopContent({ initialSearch = "", initialListing, initialCompanies }: S
             {/* Products grid — skeletons only when there's nothing to show yet;
                 otherwise the current grid stays, dimmed, until new results land */}
             {loading && filteredProducts.length === 0 ? (
-              <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">
+              <div className="grid grid-cols-2 gap-3 sm:gap-6 lg:grid-cols-3">
                 {Array.from({ length: 8 }).map((_, i) => <SkeletonCard key={i} />)}
               </div>
             ) : filteredProducts.length === 0 ? (
@@ -418,7 +418,7 @@ function ShopContent({ initialSearch = "", initialListing, initialCompanies }: S
                   <motion.div
                     key={resultsVersion}
                     initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-                    className="grid grid-cols-1 gap-x-6 gap-y-8 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4"
+                    className="grid grid-cols-2 gap-x-3 gap-y-5 sm:gap-x-6 sm:gap-y-8 lg:grid-cols-3 xl:grid-cols-4"
                   >
                     {filteredProducts.map((product, idx) => (
                       <motion.div
@@ -517,7 +517,7 @@ function ShopPageFallback() {
   return (
     <main className="min-h-screen bg-gradient-to-br from-[#fafaf5] to-white">
       <div className="container-nezal py-10 md:py-16">
-        <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+        <div className="grid grid-cols-2 gap-3 sm:gap-6 lg:grid-cols-3 xl:grid-cols-4">
           {Array.from({ length: 6 }).map((_, i) => (
             <div key={i} className="animate-pulse rounded-2xl bg-white p-4 shadow-sm">
               <div className="aspect-square w-full rounded-xl bg-gray-100" />

@@ -198,7 +198,7 @@ function handleAddToCart(product: Product) {
             </Button>
           </div>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-5">
+          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-5">
             {products.map((product) => {
               const size = product.sizes?.[0]
               const price = size ? (size.discountPrice ?? size.price) : (product.discountPrice ?? product.price)
@@ -219,6 +219,7 @@ function handleAddToCart(product: Product) {
                         src={image}
                         alt={product.name}
                         fill
+                        sizes="(max-width: 767px) 50vw, (max-width: 1023px) 33vw, 25vw"
                         className="object-cover group-hover:scale-105 transition-transform duration-300"
                       />
                     ) : (
@@ -239,23 +240,25 @@ function handleAddToCart(product: Product) {
                         ⚡ Flash Sale
                       </Badge>
                     )}
-                    {/* Remove button */}
+                    {/* Remove button — always shown below md (no hover on phones) */}
                     <button
                       onClick={() => handleRemove(product._id)}
-                      className="absolute top-2 right-2 h-8 w-8 rounded-full bg-white shadow flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity hover:bg-red-50"
+                      className="absolute top-2 right-2 h-8 w-8 rounded-full bg-white shadow flex items-center justify-center opacity-100 md:opacity-0 md:group-hover:opacity-100 transition-opacity hover:bg-red-50"
                       aria-label="Remove from wishlist"
                     >
                       <Trash2 className="h-4 w-4 text-red-500" />
                     </button>
                   </div>
 
-                  <CardContent className="p-3 space-y-2">
+                  <CardContent className="p-2.5 space-y-2 sm:p-3">
                     {product.company && (
                       <p className="text-xs text-muted-foreground truncate">{product.company.name}</p>
                     )}
+                    {/* `block` overrides line-clamp-2's display, so the clamp only
+                        works where `block` isn't set: below 640px (2-up cards) */}
                     <Link
                       href={`/shop/${product.company?.slug}/${product.slug}`}
-                      className="block text-sm font-semibold text-foreground hover:text-[var(--color-brand-primary)] line-clamp-2 leading-snug"
+                      className="sm:block text-sm font-semibold text-foreground hover:text-[var(--color-brand-primary)] line-clamp-2 leading-snug"
                     >
                       {product.name}
                     </Link>

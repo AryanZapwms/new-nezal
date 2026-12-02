@@ -253,6 +253,17 @@ export default function ProductCard({
 
   const isLowStock = !isOutOfStock && effectiveStock > 0 && effectiveStock <= 5;
 
+  // Below 640px the plain "In Stock" line is hidden to keep the card short. If
+  // picking a size could turn it into "Only N left", keep its space (invisible)
+  // so that pick doesn't make the card taller and shift the card beside it.
+  const showsPlainInStock = !isOutOfStock && !isLowStock;
+  const lowStockSizeExists = sizes.some((s) => s.stock > 0 && s.stock <= 5);
+  const stockLineDisplay = !showsPlainInStock
+    ? "flex"
+    : lowStockSizeExists
+      ? "flex invisible sm:visible"
+      : "hidden sm:flex";
+
   const visibleBadges = badges.slice(0, 2);
 
   const visibleIngredients = ingredients.slice(0, MAX_VISIBLE_INGREDIENTS);
@@ -347,7 +358,7 @@ export default function ProductCard({
   return (
     <>
       <article
-        className="group relative flex h-full cursor-pointer flex-col overflow-hidden rounded-[1.75rem] border bg-white transition-all duration-300 ease-out hover:-translate-y-1.5 hover:shadow-[0_20px_40px_-15px_rgba(30,58,40,0.25)]"
+        className="group relative flex h-full cursor-pointer flex-col overflow-hidden rounded-2xl border bg-white sm:rounded-[1.75rem] transition-all duration-300 ease-out hover:-translate-y-1.5 hover:shadow-[0_20px_40px_-15px_rgba(30,58,40,0.25)]"
         style={{ borderColor: "var(--color-border)" }}
         onClick={() => router.push(`/shop/${company.slug}/product/${id}`)}
       >
@@ -405,12 +416,12 @@ export default function ProductCard({
             </div>
           )}
 
-          {/* WISHLIST — top-right */}
+          {/* WISHLIST — top-right; 32px below 640px, 48px from sm: up */}
           <div
-            className="absolute right-3 top-3 z-20 rounded-full bg-white/85 p-1.5 shadow-sm backdrop-blur-md transition-all duration-200 hover:scale-110 hover:bg-white"
+            className="absolute right-2 top-2 z-20 rounded-full bg-white/85 p-1 shadow-sm backdrop-blur-md transition-all duration-200 hover:scale-110 hover:bg-white sm:right-3 sm:top-3 sm:p-1.5"
             onClick={(e) => e.stopPropagation()}
           >
-            <WishlistButton productId={id} />
+            <WishlistButton productId={id} compactOnMobile />
           </div>
 
           {image && !imgError ? (
@@ -445,8 +456,8 @@ export default function ProductCard({
 
           {/* DISCOUNT TAG — bottom-left, over the image */}
           {hasDiscount && (
-            <div className="absolute bottom-2.5 left-2.5 z-20">
-              <span className="inline-flex items-center rounded-lg bg-rose-600 px-2 py-1 text-[10px] font-extrabold tracking-wide text-white shadow-md sm:text-[11px]">
+            <div className="absolute bottom-2 left-2 z-20 sm:bottom-2.5 sm:left-2.5">
+              <span className="inline-flex items-center rounded-lg bg-rose-600 px-1.5 py-0.5 text-[10px] font-extrabold tracking-wide text-white shadow-md sm:px-2 sm:py-1 sm:text-[11px]">
                 {discount}% OFF
               </span>
             </div>
@@ -454,7 +465,7 @@ export default function ProductCard({
         </div>
 
         {/* ── CONTENT ── */}
-        <div className="flex flex-1 flex-col gap-2 p-3.5 sm:p-4">
+        <div className="flex flex-1 flex-col gap-1.5 p-2.5 sm:gap-2 sm:p-4">
           {/* Title — fixed height regardless of length */}
           <h3 className="line-clamp-2 min-h-[34px] text-[13px] font-semibold leading-snug tracking-[-0.01em] text-[var(--color-text-heading)] transition-colors group-hover:text-[var(--color-brand-primary)] sm:text-[15px]">
             {name}
@@ -503,9 +514,9 @@ export default function ProductCard({
             </div>
           )}
 
-          {/* Price */}
-          <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 pt-0.5">
-            <span className="text-lg font-extrabold tracking-tight text-[var(--color-text-heading)] sm:text-xl">
+          {/* Price — one line below 640px ("You save" is hidden there; the % OFF tag says it) */}
+          <div className="flex flex-nowrap items-baseline gap-x-1.5 gap-y-0.5 pt-0.5 sm:flex-wrap sm:gap-x-2">
+            <span className="text-base font-extrabold tracking-tight text-[var(--color-text-heading)] sm:text-xl">
               ₹{Math.round(effectivePrice).toLocaleString()}
             </span>
             {hasDiscount && (
@@ -514,14 +525,14 @@ export default function ProductCard({
               </span>
             )}
             {hasDiscount && savedAmount > 0 && (
-              <span className="text-[10px] font-semibold text-emerald-700 sm:text-[11px]">
+              <span className="hidden text-[10px] font-semibold text-emerald-700 sm:inline sm:text-[11px]">
                 You save ₹{savedAmount.toLocaleString()}
               </span>
             )}
           </div>
 
           {/* Stock status */}
-          <div className="flex items-center gap-1.5 text-[11px] font-medium sm:text-xs">
+          <div className={`${stockLineDisplay} items-center gap-1.5 text-[11px] font-medium sm:text-xs`}>
             {isOutOfStock ? (
               <>
                 <XCircle className="h-3 w-3 text-red-500" />
@@ -544,7 +555,7 @@ export default function ProductCard({
           <div className="mt-auto flex flex-col gap-1.5 pt-2" onClick={(e) => e.stopPropagation()}>
             {/* Size / weight — pill buttons instead of a dropdown */}
             {showSizeSelector ? (
-              <div className="flex flex-wrap gap-1.5 pb-0.5">
+              <div className="flex flex-wrap gap-1 pb-0.5 sm:gap-1.5">
                 {sizes.map((s, idx) => {
                   const isSelected =
                     selectedSize?.size === s.size &&
@@ -557,7 +568,7 @@ export default function ProductCard({
                       type="button"
                       disabled={oos}
                       onClick={(e) => handleSelectSize(e, s)}
-                      className="rounded-full border px-3 py-1 text-[10px] font-semibold transition-all duration-150 sm:text-[11px] disabled:cursor-not-allowed disabled:opacity-40"
+                      className="whitespace-nowrap rounded-full border px-2 py-1 text-[10px] font-semibold transition-all duration-150 sm:whitespace-normal sm:px-3 sm:text-[11px] disabled:cursor-not-allowed disabled:opacity-40"
                       style={{
                         backgroundColor: isSelected ? "var(--color-brand-primary)" : "#83BF56",
                         color: "white",
@@ -571,19 +582,21 @@ export default function ProductCard({
                 })}
               </div>
             ) : singleSize ? (
-              <span className="w-fit rounded-md bg-[var(--color-bg-cream)] px-2 py-0.5 text-[11px] font-medium text-neutral-600 sm:text-xs">
+              // One line below 640px — some labels are long ("Rakhi Indulgence & Glow Gift Box")
+              <span className="w-fit max-w-full truncate rounded-md bg-[var(--color-bg-cream)] px-2 py-0.5 text-[11px] font-medium text-neutral-600 sm:max-w-none sm:overflow-visible sm:whitespace-normal sm:text-xs">
                 {formatSize(singleSize)}
               </span>
             ) : weightLabel ? (
-              <span className="w-fit rounded-md bg-[var(--color-bg-cream)] px-2 py-0.5 text-[11px] font-medium text-neutral-600 sm:text-xs">
+              <span className="w-fit max-w-full truncate rounded-md bg-[var(--color-bg-cream)] px-2 py-0.5 text-[11px] font-medium text-neutral-600 sm:max-w-none sm:overflow-visible sm:whitespace-normal sm:text-xs">
                 {weightLabel}
               </span>
             ) : null}
 
             {canAddToCart && !isOutOfStock && (
               <div className="flex items-center gap-1.5">
-                {/* Quantity stepper — kept compact so the button beside it has room */}
-                <div className="flex h-8 flex-shrink-0 items-center rounded-full border border-gray-300 sm:h-11">
+                {/* Quantity stepper — kept compact so the button beside it has room.
+                    Hidden below 640px: there Add takes the full width and adds 1. */}
+                <div className="hidden h-8 flex-shrink-0 items-center rounded-full border border-gray-300 sm:flex sm:h-11">
                   <button
                     type="button"
                     onClick={handleDecrementQuantity}
@@ -622,6 +635,22 @@ export default function ProductCard({
               </div>
             )}
 
+            {/* Below 640px only: the Add button is there before a size is picked
+                too (dimmed), so picking one doesn't make the card taller and push
+                the card beside it. Tapping it asks for a size (handleAddToCart). */}
+            {!canAddToCart && !isOutOfStock && (
+              <button
+                type="button"
+                onClick={handleAddToCart}
+                aria-label="Add to Cart"
+                aria-disabled="true"
+                className="flex h-8 items-center justify-center gap-1 overflow-hidden whitespace-nowrap rounded-full bg-[var(--color-brand-primary)] px-2 text-[11px] font-semibold text-white opacity-50 shadow-sm sm:hidden"
+              >
+                <ShoppingCart className="h-3.5 w-3.5 flex-shrink-0" />
+                Add
+              </button>
+            )}
+
             {canAddToCart && isOutOfStock && (
               <button
                 type="button"
@@ -636,9 +665,17 @@ export default function ProductCard({
             <button
               type="button"
               onClick={handleViewDetails}
-              className="h-8 text-center text-[11px] font-medium border-2 rounded-xl  text-neutral-400 underline-offset-2 transition-colors duration-200 hover:text-[var(--color-brand-primary)] hover:underline sm:text-xs"
+              className="h-7 text-center text-[11px] font-medium border-2 rounded-xl  text-neutral-400 underline-offset-2 transition-colors duration-200 hover:text-[var(--color-brand-primary)] hover:underline sm:h-8 sm:text-xs"
             >
-              {canAddToCart ? "View Details" : "Select a size to continue"}
+              {canAddToCart ? (
+                "View Details"
+              ) : (
+                <>
+                  {/* the long text doesn't fit a ~155px card below 640px */}
+                  <span className="sm:hidden">Select a size</span>
+                  <span className="hidden sm:inline">Select a size to continue</span>
+                </>
+              )}
             </button>
           </div>
         </div>

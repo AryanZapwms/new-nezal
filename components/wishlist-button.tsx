@@ -13,6 +13,8 @@ interface WishlistButtonProps {
   productName?: string;
   productPrice?: number;
   className?: string;
+  /** Smaller padding and icon below 640px (product cards in the 2-column mobile grid) */
+  compactOnMobile?: boolean;
 }
 
 export function WishlistButton({
@@ -20,6 +22,7 @@ export function WishlistButton({
   productName,
   productPrice,
   className = "",
+  compactOnMobile = false,
 }: WishlistButtonProps) {
   const { data: session } = useSession();
   const router = useRouter();
@@ -72,14 +75,14 @@ export function WishlistButton({
     <button
       onClick={handleClick}
       disabled={loading}
-      className={`rounded-full p-2 transition-all duration-200 ${
+      className={`rounded-full ${compactOnMobile ? "p-1 sm:p-2" : "p-2"} transition-all duration-200 ${
         liked
           ? "text-red-500 bg-red-50 hover:bg-red-100"
           : "text-gray-400 hover:text-red-500 hover:bg-red-50"
       } ${className}`}
       aria-label={liked ? "Remove from wishlist" : "Add to wishlist"}
     >
-      <Heart className={`h-5 w-5 transition-all ${liked ? "fill-red-500" : ""}`} />
+      <Heart className={`${compactOnMobile ? "h-4 w-4 sm:h-5 sm:w-5" : "h-5 w-5"} transition-all ${liked ? "fill-red-500" : ""}`} />
     </button>
   );
 }

@@ -432,7 +432,7 @@ export function CompanyShop({ companySlug, initialCompany, initialListing }: Com
             {/* Skeletons only when there's nothing to show yet; otherwise the current
                 grid stays, dimmed, until the new results replace it */}
             {loading && products.length === 0 ? (
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-4 md:gap-5">
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 sm:gap-4 md:gap-5">
                 {[...Array(PRODUCTS_PER_PAGE)].map((_, i) => (
                   <div key={i} className="rounded-2xl bg-gray-100 animate-pulse" style={{ height: 320 }} />
                 ))}
@@ -472,7 +472,7 @@ export function CompanyShop({ companySlug, initialCompany, initialListing }: Com
                   <span className="font-semibold" style={{ color: "#1a2e1a" }}>{totalProducts}</span> products
                 </p>
 
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-4 md:gap-5">
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 sm:gap-4 md:gap-5">
                   {products.map((product) => (
                     <ProductCard
                       key={product._id}
