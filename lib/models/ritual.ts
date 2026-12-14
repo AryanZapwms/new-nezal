@@ -33,6 +33,24 @@ const ritualSchema = new mongoose.Schema(
     // Curated product list for this ritual (admin-selected, ordered)
     products: [{ type: mongoose.Schema.Types.ObjectId, ref: "Product" }],
 
+    // Optional fixed size per product, chosen by the admin. When a product
+    // has an entry here, the ritual page shows ONLY that size (e.g. only
+    // "50gm" for Almond Bliss). Products without an entry show all sizes
+    // and the customer picks. Matched against product.sizes by size + unit.
+    productSizes: {
+      type: [
+        new mongoose.Schema(
+          {
+            productId: { type: mongoose.Schema.Types.ObjectId, ref: "Product", required: true },
+            size: { type: String, required: true },
+            unit: { type: String, required: true },
+          },
+          { _id: false }
+        ),
+      ],
+      default: [],
+    },
+
     sortOrder: { type: Number, default: 0 },             // controls homepage card order
     isActive: { type: Boolean, default: true },
   },
@@ -40,5 +58,22 @@ const ritualSchema = new mongoose.Schema(
 )
 
 ritualSchema.index({ isActive: 1, sortOrder: 1 })
+
+// Cleans the admin's productSizes payload: keeps only well-formed entries
+// for products that are actually in this ritual, one entry per product.
+export function sanitizeProductSizes(input: unknown, productIds: unknown): { productId: string; size: string; unit: string }[] {
+  if (!Array.isArray(input)) return []
+  const allowed = new Set((Array.isArray(productIds) ? productIds : []).map(String))
+  const seen = new Set<string>()
+  const out: { productId: string; size: string; unit: string }[] = []
+  for (const e of input as any[]) {
+    const productId = e?.productId ? String(e.productId) : ""
+    if (!productId || !allowed.has(productId) || seen.has(productId)) continue
+    if (typeof e.size !== "string" || !e.size || typeof e.unit !== "string" || !e.unit) continue
+    seen.add(productId)
+    out.push({ productId, size: e.size, unit: e.unit })
+  }
+  return out
+}
 
 export const Ritual = mongoose.models.Ritual || mongoose.model("Ritual", ritualSchema)

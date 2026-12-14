@@ -39,6 +39,11 @@ interface RitualProductCardProps {
   hasMultipleSizes?: boolean
   sizes?: Size[]
   stock?: number
+  // Optional controlled selection. When the parent passes these, the size
+  // the user picks is reported back up (the ritual page needs it so
+  // "Add Ritual to Cart" adds the chosen size, not the cheapest one).
+  selectedSize?: Size | null
+  onSelectSize?: (size: Size) => void
 }
 
 // A product's `size` field sometimes already includes the unit (e.g. "250ml"),
@@ -57,11 +62,16 @@ export default function RitualProductCard({
   hasMultipleSizes = false,
   sizes = [],
   stock = 0,
+  selectedSize: selectedSizeProp,
+  onSelectSize,
 }: RitualProductCardProps) {
   const router = useRouter()
   const [imgLoaded, setImgLoaded] = useState(false)
   const [imgError, setImgError] = useState(false)
-  const [selectedSize, setSelectedSize] = useState<Size | null>(null)
+  const [localSelectedSize, setLocalSelectedSize] = useState<Size | null>(null)
+  // Use the parent's value when it controls the selection, else local state.
+  const selectedSize =
+    selectedSizeProp !== undefined ? selectedSizeProp : localSelectedSize
 
   // Derives a per-size sale price from the product-level sale when the size
   // itself has no explicit discountPrice — mirrors sizeSalePrice() in
@@ -101,7 +111,8 @@ export default function RitualProductCard({
     e.preventDefault()
     e.stopPropagation()
     if (s.stock < 1) return
-    setSelectedSize(s)
+    setLocalSelectedSize(s)
+    onSelectSize?.(s)
   }
 
   return (

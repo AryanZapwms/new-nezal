@@ -23,12 +23,26 @@ interface Step {
   productId?: string
 }
 
+interface SizeLite {
+  size: string
+  unit: string
+  price: number
+}
+
 interface ProductLite {
   _id: string
   name: string
   image: string
   price: number
+  sizes?: SizeLite[]
+  // "" = all sizes (customer chooses); otherwise sizeKey() of the fixed size
+  selectedSize?: string
 }
+
+// Identifies one size of a product, e.g. "50gm|g". Unit is the last part.
+const sizeKey = (s: { size: string; unit: string }) => `${s.size}|${s.unit}`
+const formatSize = (s: { size: string; unit: string }) =>
+  s.size.toLowerCase().includes(s.unit.toLowerCase()) ? s.size : `${s.size}${s.unit}`
 
 export default function EditRitualPage() {
   const router = useRouter()
@@ -84,9 +98,19 @@ export default function EditRitualPage() {
         productId: s.productId?._id || s.productId,
       })))
       setIdealFor((r.idealFor || []).join("\n"))
-      setSelectedProducts((r.products || []).map((p: any) => ({
-        _id: p._id, name: p.name, image: p.image, price: p.price,
-      })))
+      const pinned = new Map<string, string>(
+        (r.productSizes || []).map((ps: any) => [String(ps.productId), sizeKey(ps)])
+      )
+      setSelectedProducts((r.products || []).filter(Boolean).map((p: any) => {
+        const key = pinned.get(String(p._id)) || ""
+        const sizes: SizeLite[] = p.sizes || []
+        return {
+          _id: p._id, name: p.name, image: p.image, price: p.price,
+          sizes,
+          // Drop a saved size that no longer exists on the product.
+          selectedSize: sizes.some((s) => sizeKey(s) === key) ? key : "",
+        }
+      }))
     } catch (e) {
       setMessage("error:Error loading ritual.")
     } finally {
@@ -103,6 +127,7 @@ export default function EditRitualPage() {
         const data = await res.json()
         setSearchResults((data.products || data || []).map((p: any) => ({
           _id: p._id, name: p.name, image: p.image, price: p.price,
+          sizes: p.sizes || [],
         })))
       } catch { setSearchResults([]) }
     }, 300)
@@ -140,6 +165,18 @@ export default function EditRitualPage() {
     setSearchResults([])
   }
   const removeProduct = (id: string) => setSelectedProducts((prev) => prev.filter((p) => p._id !== id))
+  const setProductSize = (id: string, key: string) =>
+    setSelectedProducts((prev) => prev.map((p) => (p._id === id ? { ...p, selectedSize: key } : p)))
+
+  // Fixed sizes chosen by the admin, sent with the ritual.
+  const buildProductSizes = () =>
+    selectedProducts
+      .filter((p) => p.selectedSize)
+      .map((p) => {
+        const key = p.selectedSize as string
+        const i = key.lastIndexOf("|")
+        return { productId: p._id, size: key.slice(0, i), unit: key.slice(i + 1) }
+      })
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -154,6 +191,7 @@ export default function EditRitualPage() {
           steps,
           idealFor: idealFor.split("\n").map((s) => s.trim()).filter(Boolean),
           products: selectedProducts.map((p) => p._id),
+          productSizes: buildProductSizes(),
         }),
       })
       const data = await res.json()
@@ -414,6 +452,21 @@ export default function EditRitualPage() {
                         {p.image && <Image src={p.image} alt={p.name} fill className="object-cover" />}
                       </div>
                       <span className="text-sm text-gray-900 flex-1 truncate">{p.name}</span>
+                      {p.sizes && p.sizes.length > 1 && (
+                        <select
+                          value={p.selectedSize || ""}
+                          onChange={(e) => setProductSize(p._id, e.target.value)}
+                          className="h-8 rounded-md border border-gray-200 bg-white px-2 text-xs text-gray-700 focus:outline-none focus:ring-2 focus:ring-emerald-700/20 focus:border-emerald-700 shrink-0"
+                          title="Size shown on the ritual page"
+                        >
+                          <option value="">All sizes (customer chooses)</option>
+                          {p.sizes.map((s) => (
+                            <option key={sizeKey(s)} value={sizeKey(s)}>
+                              Only {formatSize(s)} — ₹{s.price}
+                            </option>
+                          ))}
+                        </select>
+                      )}
                       <button
                         type="button"
                         onClick={() => removeProduct(p._id)}

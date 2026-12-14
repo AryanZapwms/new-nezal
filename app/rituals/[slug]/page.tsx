@@ -89,6 +89,9 @@ export default function RitualPage() {
     const { toast } = useToast()
     const [showBulkOrderModal, setShowBulkOrderModal] = useState(false)
     const [addingRitual, setAddingRitual] = useState(false)
+    // Size the user picked on each product card, keyed by product _id.
+    // Products with no entry fall back to their cheapest size.
+    const [selectedSizes, setSelectedSizes] = useState<Record<string, any>>({})
 
   // A size's own `discountPrice` is a legacy, per-size override. Most sales
   // (like a ritual product's 8% off) are set at the product level via
@@ -127,20 +130,29 @@ export default function RitualPage() {
         })[0]
       : undefined
 
+    // Use the size the user picked on the card (if it's still in stock),
+    // otherwise default to the cheapest size.
+    const picked = selectedSizes[product._id]
+    const chosenSize = hasSizes
+      ? picked && picked.stock > 0
+        ? picked
+        : cheapestSize
+      : undefined
+
     const resolvedDiscountPrice = hasSizes
-      ? sizeSalePrice(product, cheapestSize!)
+      ? sizeSalePrice(product, chosenSize!)
       : product.discountPrice
 
     addItem({
       productId: product._id,
       name: product.name,
-      price: hasSizes ? cheapestSize!.price : product.price,
+      price: hasSizes ? chosenSize!.price : product.price,
       discountPrice: resolvedDiscountPrice,
       image: product.image || "",
       quantity: 1,
       company: product.company,
       selectedSize: hasSizes
-        ? ({ ...cheapestSize, discountPrice: resolvedDiscountPrice } as any)
+        ? ({ ...chosenSize, discountPrice: resolvedDiscountPrice } as any)
         : undefined,
       ritual: { slug: ritual.slug, name: ritual.name },
     })
@@ -310,10 +322,13 @@ export default function RitualPage() {
             hasMultipleSizes={!!product.sizes?.length}
             sizes={product.sizes as any}
             stock={product.stock}
+            selectedSize={selectedSizes[product._id] ?? null}
+            onSelectSize={(size) =>
+              setSelectedSizes((prev) => ({ ...prev, [product._id]: size }))
+            }
           />
         ))}
       </div>
-
       {/* Single CTA for the whole ritual, placed after the products so
           the user sees what they're getting before committing. */}
       <div className="flex justify-center mt-10">

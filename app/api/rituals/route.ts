@@ -5,7 +5,7 @@
 
 import { NextRequest, NextResponse } from "next/server"
 import { connectDB } from "@/lib/db"
-import { Ritual } from "@/lib/models/ritual"
+import { Ritual, sanitizeProductSizes } from "@/lib/models/ritual"
 import { getRituals } from "@/lib/home-sections"
 
 export async function GET(req: NextRequest) {
@@ -47,6 +47,7 @@ export async function POST(req: NextRequest) {
       steps: body.steps || [],
       idealFor: body.idealFor || [],
       products: body.products || [],
+      productSizes: sanitizeProductSizes(body.productSizes, body.products),
       sortOrder: body.sortOrder ?? 0,
       isActive: body.isActive ?? true,
     })

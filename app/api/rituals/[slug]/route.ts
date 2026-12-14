@@ -6,7 +6,7 @@
 
 import { NextRequest, NextResponse } from "next/server"
 import { connectDB } from "@/lib/db"
-import { Ritual } from "@/lib/models/ritual"
+import { Ritual, sanitizeProductSizes } from "@/lib/models/ritual"
 
 export async function GET(
   _req: NextRequest,
@@ -32,7 +32,21 @@ export async function GET(
       return NextResponse.json({ error: "Ritual not found" }, { status: 404 })
     }
 
-    return NextResponse.json({ ritual })
+    // Apply the admin's fixed sizes: a product with a pinned size only
+    // exposes that one size on the ritual page. If the pinned size no
+    // longer exists on the product, fall back to all its sizes.
+    const r = ritual as any
+    const pinned = new Map<string, { size: string; unit: string }>(
+      (r.productSizes || []).map((ps: any) => [String(ps.productId), ps])
+    )
+    r.products = (r.products || []).filter(Boolean).map((p: any) => {
+      const pin = pinned.get(String(p._id))
+      if (!pin || !Array.isArray(p.sizes) || p.sizes.length === 0) return p
+      const match = p.sizes.filter((s: any) => s.size === pin.size && s.unit === pin.unit)
+      return match.length > 0 ? { ...p, sizes: match } : p
+    })
+
+    return NextResponse.json({ ritual: r })
   } catch (error) {
     console.error("[rituals/slug] GET error:", error)
     return NextResponse.json({ error: "Internal server error" }, { status: 500 })
@@ -60,6 +74,10 @@ export async function PUT(
         steps: body.steps,
         idealFor: body.idealFor,
         products: body.products,
+        productSizes:
+          body.productSizes !== undefined
+            ? sanitizeProductSizes(body.productSizes, body.products)
+            : undefined,
         sortOrder: body.sortOrder,
         isActive: body.isActive,
       },
