@@ -51,6 +51,21 @@ const ritualSchema = new mongoose.Schema(
       default: [],
     },
 
+    // Optional image per product, chosen by the admin from that product's
+    // own images. Products without an entry show their default image.
+    productImages: {
+      type: [
+        new mongoose.Schema(
+          {
+            productId: { type: mongoose.Schema.Types.ObjectId, ref: "Product", required: true },
+            image: { type: String, required: true },
+          },
+          { _id: false }
+        ),
+      ],
+      default: [],
+    },
+
     sortOrder: { type: Number, default: 0 },             // controls homepage card order
     isActive: { type: Boolean, default: true },
   },
@@ -72,6 +87,24 @@ export function sanitizeProductSizes(input: unknown, productIds: unknown): { pro
     if (typeof e.size !== "string" || !e.size || typeof e.unit !== "string" || !e.unit) continue
     seen.add(productId)
     out.push({ productId, size: e.size, unit: e.unit })
+  }
+  return out
+}
+
+// Cleans the admin's productImages payload: one well-formed image URL per
+// product, only for products that are actually in this ritual.
+export function sanitizeProductImages(input: unknown, productIds: unknown): { productId: string; image: string }[] {
+  if (!Array.isArray(input)) return []
+  const allowed = new Set((Array.isArray(productIds) ? productIds : []).map(String))
+  const seen = new Set<string>()
+  const out: { productId: string; image: string }[] = []
+  for (const e of input as any[]) {
+    const productId = e?.productId ? String(e.productId) : ""
+    if (!productId || !allowed.has(productId) || seen.has(productId)) continue
+    const image = typeof e.image === "string" ? e.image.trim() : ""
+    if (!image || !/^(https?:\/\/|\/)/i.test(image)) continue
+    seen.add(productId)
+    out.push({ productId, image })
   }
   return out
 }

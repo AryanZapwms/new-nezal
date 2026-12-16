@@ -15,6 +15,9 @@ import {
 } from "lucide-react"
 import Link from "next/link"
 import Image from "next/image"
+import {
+  RitualImageThumb, RitualImagePanel, productImageList,
+} from "@/components/admin/RitualProductImagePicker"
 
 interface Step {
   stepNumber: number
@@ -34,7 +37,10 @@ interface ProductLite {
   name: string
   image: string
   price: number
+  images?: string[]
   sizes?: SizeLite[]
+  // "" = product's default image; otherwise the image URL chosen for this ritual
+  selectedImage?: string
   // "" = all sizes (customer chooses); otherwise sizeKey() of the fixed size
   selectedSize?: string
 }
@@ -67,6 +73,8 @@ export default function AddRitualPage() {
   const [productSearch, setProductSearch] = useState("")
   const [searchResults, setSearchResults] = useState<ProductLite[]>([])
   const [selectedProducts, setSelectedProducts] = useState<ProductLite[]>([])
+  // Product whose image picker is open (one at a time)
+  const [imagePickerFor, setImagePickerFor] = useState<string | null>(null)
 
   useEffect(() => {
     if (!session) { router.push("/auth/login") }
@@ -89,6 +97,7 @@ export default function AddRitualPage() {
         const data = await res.json()
         setSearchResults((data.products || data || []).map((p: any) => ({
           _id: p._id, name: p.name, image: p.image, price: p.price,
+          images: productImageList(p),
           sizes: p.sizes || [],
         })))
       } catch { setSearchResults([]) }
@@ -126,7 +135,12 @@ export default function AddRitualPage() {
     setProductSearch("")
     setSearchResults([])
   }
-  const removeProduct = (id: string) => setSelectedProducts((prev) => prev.filter((p) => p._id !== id))
+  const removeProduct = (id: string) => {
+    setSelectedProducts((prev) => prev.filter((p) => p._id !== id))
+    if (imagePickerFor === id) setImagePickerFor(null)
+  }
+  const setProductImage = (id: string, url: string) =>
+    setSelectedProducts((prev) => prev.map((p) => (p._id === id ? { ...p, selectedImage: url } : p)))
   const setProductSize = (id: string, key: string) =>
     setSelectedProducts((prev) => prev.map((p) => (p._id === id ? { ...p, selectedSize: key } : p)))
 
@@ -139,6 +153,12 @@ export default function AddRitualPage() {
         const i = key.lastIndexOf("|")
         return { productId: p._id, size: key.slice(0, i), unit: key.slice(i + 1) }
       })
+
+  // Images chosen by the admin (only non-default picks are sent).
+  const buildProductImages = () =>
+    selectedProducts
+      .filter((p) => p.selectedImage && p.selectedImage !== p.image)
+      .map((p) => ({ productId: p._id, image: p.selectedImage as string }))
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -154,6 +174,7 @@ export default function AddRitualPage() {
           idealFor: idealFor.split("\n").map((s) => s.trim()).filter(Boolean),
           products: selectedProducts.map((p) => p._id),
           productSizes: buildProductSizes(),
+          productImages: buildProductImages(),
         }),
       })
       const data = await res.json()
@@ -402,13 +423,35 @@ export default function AddRitualPage() {
               </div>
 
               {selectedProducts.length > 0 && (
-                <div className="space-y-2 mt-3 pt-3 border-t border-gray-200 max-h-56 overflow-y-auto">
-                  {selectedProducts.map((p) => (
-                    <div key={p._id} className="flex items-center gap-3 bg-white border border-gray-200 rounded-lg px-3 py-2">
-                      <div className="relative h-8 w-8 shrink-0 rounded-lg overflow-hidden bg-gray-100 border border-gray-200">
-                        {p.image && <Image src={p.image} alt={p.name} fill className="object-cover" />}
+                <div className="space-y-2 mt-3 pt-3 border-t border-gray-200 max-h-[32rem] overflow-y-auto">
+                  {selectedProducts.map((p) => {
+                    const images = p.images && p.images.length ? p.images : productImageList(p)
+                    const shown = p.selectedImage || p.image
+                    const isCustom = !!p.selectedImage && p.selectedImage !== p.image
+                    const open = imagePickerFor === p._id
+                    return (
+                    <div key={p._id} className="bg-white border border-gray-200 rounded-lg px-3 py-2">
+                    <div className="flex items-center gap-3">
+                      <RitualImageThumb
+                        src={shown}
+                        alt={p.name}
+                        isCustom={isCustom}
+                        count={images.length}
+                        open={open}
+                        onToggle={() => setImagePickerFor(open ? null : p._id)}
+                      />
+                      <div className="flex-1 min-w-0">
+                        <span className="block text-sm text-gray-900 truncate">{p.name}</span>
+                        {images.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() => setImagePickerFor(open ? null : p._id)}
+                            className="text-[11px] text-emerald-700 hover:underline"
+                          >
+                            {isCustom ? "Custom image · change" : `Default image · change (${images.length})`}
+                          </button>
+                        )}
                       </div>
-                      <span className="text-sm text-gray-900 flex-1 truncate">{p.name}</span>
                       {p.sizes && p.sizes.length > 1 && (
                         <select
                           value={p.selectedSize || ""}
@@ -432,7 +475,18 @@ export default function AddRitualPage() {
                         <X className="w-4 h-4" />
                       </button>
                     </div>
-                  ))}
+                    {open && (
+                      <RitualImagePanel
+                        productName={p.name}
+                        images={images}
+                        selected={isCustom ? (p.selectedImage as string) : ""}
+                        onSelect={(url) => setProductImage(p._id, url)}
+                        onClose={() => setImagePickerFor(null)}
+                      />
+                    )}
+                    </div>
+                    )
+                  })}
                 </div>
               )}
             </div>
