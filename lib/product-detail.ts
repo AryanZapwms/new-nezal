@@ -21,6 +21,12 @@ export interface ProductSize {
   discountPrice?: number
   stock: number
   sku?: string
+  // Packs and hiding (lib/product-packs.ts)
+  hidden?: boolean
+  packOf?: number
+  packBaseIndex?: number
+  packLabel?: string
+  packOffer?: string
 }
 
 // The fields the product page reads; the object carries the rest of the
