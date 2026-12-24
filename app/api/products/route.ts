@@ -12,6 +12,7 @@ import { getActiveFlashSaleMap, applyFlashSaleToList } from "@/lib/flashSale";
 import { computeEffectiveSale } from "@/lib/sale";
 import { notifyProductWebhook } from "@/lib/shiprocket-webhooks";
 import { listProducts } from "@/lib/product-listing";
+import { parseTagInput } from "@/lib/product-tags";
 
 // ── FIX: normalize any value (string with commas/newlines, or array) → string[] ──
 function normalizeStringArray(val: any): string[] {
@@ -52,7 +53,7 @@ export async function GET(request: NextRequest) {
       const products = await Product.find({ _id: { $in: idList } })
         .populate("company", "name slug")
         .populate("category", "name slug")
-      .select("name slug image images sizes company category stock price discountPrice salePercentage gstPercent isBestSeller rating reviewCount")
+      .select("name slug image images sizes company category stock price discountPrice salePercentage gstPercent isBestSeller productTag productTagText productTagStyle rating reviewCount")
         .lean();
 
       // Flash-sale pricing shows up in the wishlist too, not just the shop grid
@@ -114,6 +115,12 @@ export async function POST(request: Request) {
   isActive, gstPercent, hsn, variantLabel, skinTypes, isBestSeller,
 } = body;
 
+    // Product tag: validated before anything is written; no tag = Automatic
+    const tagUpdate = parseTagInput(body);
+    if (tagUpdate && !tagUpdate.ok) {
+      return NextResponse.json({ error: tagUpdate.error }, { status: 400 });
+    }
+
     // A direct sale set at creation time counts as the first "most recent"
     // action on this product, same as setting one later via the edit page.
     const pct = salePercentage !== undefined && salePercentage !== "" ? Number(salePercentage) : 0;
@@ -172,6 +179,7 @@ export async function POST(request: Request) {
       isBestSeller: !!isBestSeller,
       gstPercent: gstPercent !== undefined && gstPercent !== "" ? Number(gstPercent) : null,
       hsn: typeof hsn === "string" ? hsn.trim() : "",
+      ...(tagUpdate?.ok ? tagUpdate.set : {}),
     });
 
     await product.save();

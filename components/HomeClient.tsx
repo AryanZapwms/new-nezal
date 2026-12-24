@@ -17,6 +17,9 @@ interface Product {
   image: string
   company: { _id: string; name: string; slug: string }
   stock?: number
+  productTag?: string
+  productTagText?: string
+  productTagStyle?: string
   // Present when the product is currently part of an active flash sale —
   // see lib/flashSale.ts. Passed through to ProductCard for the ribbon.
   flashSale?: { saleId: string; saleName: string; discountPercent: number; endsAt: string } | null
@@ -83,6 +86,9 @@ export default function HomeClient({ products, showFloatingButtons = false, comp
                 company={product.company}
                 flashSale={product.flashSale}
                 stock={product.stock}
+                productTag={product.productTag}
+                productTagText={product.productTagText}
+                productTagStyle={product.productTagStyle}
                 size="sm"
               />
             ))

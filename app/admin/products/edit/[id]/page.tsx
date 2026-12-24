@@ -14,6 +14,7 @@ import QuickPasteBox from "@/components/QuickPasteBox"
 import { ParsedProductData } from "@/lib/parseQuickPaste"
 import SizeForm, { Size, emptySize } from "@/components/admin/size-form"
 import SizeCard from "@/components/admin/size-card"
+import { ProductTagField, EMPTY_TAG_VALUE, tagFormError, tagFormValueOf, tagRequestFields, type TagFormValue } from "@/components/admin/product-tag-field"
 
 interface Company { _id: string; name: string }
 interface Category {
@@ -144,6 +145,7 @@ export default function EditProductPage() {
   const [resultInput, setResultInput] = useState({ image: "", title: "", text: "" })
   const [resultImageUrl, setResultImageUrl] = useState("")
   const [sizes, setSizes] = useState<Size[]>([])
+  const [productTag, setProductTag] = useState<TagFormValue>(EMPTY_TAG_VALUE)
   const [editingSizeIndex, setEditingSizeIndex] = useState<number | null>(null)
   const [sizeInput, setSizeInput] = useState<Size>(createEmptySize())
   const [keyIngInput, setKeyIngInput] = useState<KeyIngredient>({ name: "", benefit: "" })
@@ -171,6 +173,7 @@ export default function EditProductPage() {
       setImageUrls(productData.images?.length ? productData.images : productData.image ? [productData.image] : [])
       setResults(productData.results || [])
       setSizes(productData.sizes || [])
+      setProductTag(tagFormValueOf(productData))
 
       let resolvedMainCategory = ""
       let resolvedCategory = ""
@@ -357,6 +360,8 @@ export default function EditProductPage() {
     e.preventDefault()
     if (imageUrls.length === 0) { setMessage("Please add at least one image."); return }
     if (!formData.mainCategory && !formData.category) { setMessage("Please select a category."); return }
+    const tagError = tagFormError(productTag)
+    if (tagError) { setMessage(tagError); return }
     setSubmitting(true); setMessage("")
     try {
       const bodyData = {
@@ -397,6 +402,7 @@ export default function EditProductPage() {
         skinHairConcern: formData.skinHairConcern,
         expectedResults: formData.expectedResults,
         keyIngredients: formData.keyIngredients,
+        ...tagRequestFields(productTag),
       }
       const res = await fetch(`/api/products/${productId}`, {
         method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(bodyData),
@@ -660,6 +666,11 @@ export default function EditProductPage() {
                 </div>
               </div>
             )}
+          </SectionCard>
+
+          {/* Product tag */}
+          <SectionCard icon={Tag} title="Product tag" subtitle="The label in the top-right corner of the product image, on the product page and product cards">
+            <ProductTagField value={productTag} onChange={setProductTag} isBestSeller={formData.isBestSeller} previewImage={imageUrls[0]} />
           </SectionCard>
 
             {/* sizes */}

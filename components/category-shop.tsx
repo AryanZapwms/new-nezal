@@ -27,6 +27,9 @@ interface Product {
   image: string
   company: { name: string; slug: string }
   isBestSeller?: boolean
+  productTag?: string
+  productTagText?: string
+  productTagStyle?: string
   stock?: number
   sizes?: { label: string; stock: number }[]
   flashSale?: {
@@ -353,6 +356,9 @@ export function CategoryShop({ company, category, initialCategory, initialListin
                       company={product.company}
                       flashSale={product.flashSale}
                       isBestSeller={product.isBestSeller}
+                      productTag={product.productTag}
+                      productTagText={product.productTagText}
+                      productTagStyle={product.productTagStyle}
                       stock={product.stock}
                       sizes={product.sizes}
                     />

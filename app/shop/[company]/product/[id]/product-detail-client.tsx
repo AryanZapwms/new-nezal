@@ -21,6 +21,8 @@ import { useRouter } from "next/navigation"
 import ProductDescription from "@/components/ProductDescription"
 import ProductSections from "@/components/ProductSections"
 import { WishlistButton } from "@/components/wishlist-button"
+import { ProductTagLabel } from "@/components/product-tag-label"
+import { resolveProductTag } from "@/lib/product-tags"
 import { useShiprocketCheckout } from "@/hooks/use-shiprocket-checkout"
 import type { ProductDetail as Product, ProductSize as Size } from "@/lib/product-detail"
 
@@ -118,6 +120,9 @@ interface SuggestedProduct {
   image: string
   company: { name: string; slug: string }
   isBestSeller?: boolean
+  productTag?: string
+  productTagText?: string
+  productTagStyle?: string
   stock?: number
   sizes?: Size[]
   flashSale?: {
@@ -646,17 +651,12 @@ const currentImage =
     </div>
   )}
 
-  {product.isBestSeller && (
-    <div className="absolute -right-11 top-5 z-10 w-40 rotate-45 overflow-hidden">
-      <div
-        className="flex items-center justify-center gap-1.5 py-1.5 text-xs font-bold uppercase tracking-wider shadow-md"
-        style={{ backgroundColor: "#1a3a2a", color: "#e8cf9e" }}
-      >
-        <Star className="h-3.5 w-3.5 fill-current" />
-        Best Seller
-      </div>
-    </div>
-  )}
+  {/* Product tag — flat label, top-right (lib/product-tags.ts) */}
+  <ProductTagLabel
+    tag={resolveProductTag(product)}
+    size="page"
+    className="absolute right-4 top-4 z-10 max-w-[calc(100%-8rem)]"
+  />
 
   {allImages.length > 0 ? (
     // Swipeable track (native scroll-snap). The badges, zoom overlay and arrows are
@@ -1378,6 +1378,9 @@ const currentImage =
         sizes={p.sizes}
         flashSale={p.flashSale}
         isBestSeller={p.isBestSeller}
+        productTag={p.productTag}
+        productTagText={p.productTagText}
+        productTagStyle={p.productTagStyle}
       />
       ))}
     </div>

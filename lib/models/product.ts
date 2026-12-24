@@ -1,5 +1,6 @@
 // lib/models/product.ts
 import mongoose from "mongoose"
+import { CUSTOM_TAG_MAX_LENGTH, PRESET_TAG_IDS } from "../product-tags"
 
 const productSchema = new mongoose.Schema(
   {
@@ -226,6 +227,23 @@ gstPercent: {
     isBestSeller: {
       type: Boolean,
       default: false,
+    },
+
+    // Product tag — the label in the top-right corner of the image. No
+    // defaults: a product without productTag is "Automatic" (Bestseller when
+    // isBestSeller is ticked). Rules and labels: lib/product-tags.ts.
+    productTag: {
+      type: String,
+      enum: ["none", "custom", ...PRESET_TAG_IDS],
+    },
+    productTagText: {
+      type: String,
+      trim: true,
+      maxlength: CUSTOM_TAG_MAX_LENGTH,
+    },
+    productTagStyle: {
+      type: String,
+      enum: [...PRESET_TAG_IDS],
     },
 
     // ─── Sale mechanisms ─────────────────────────────────────────────────

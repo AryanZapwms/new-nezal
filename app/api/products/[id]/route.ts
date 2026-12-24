@@ -9,6 +9,7 @@ import "@/lib/models/collection";
 import { getProductDetail } from "@/lib/product-detail";
 import { setDirectSale, clearDirectSale } from "@/lib/sale";
 import { notifyProductWebhook } from "@/lib/shiprocket-webhooks";
+import { parseTagInput } from "@/lib/product-tags";
 
 export const dynamic = "force-dynamic";
 
@@ -129,6 +130,13 @@ export async function PUT(
 
     const body = await request.json();
 
+    // Product tag: validated before anything is written. null = the request
+    // doesn't mention the tag, so the saved one is left as it is.
+    const tagUpdate = parseTagInput(body);
+    if (tagUpdate && !tagUpdate.ok) {
+      return NextResponse.json({ error: tagUpdate.error }, { status: 400 });
+    }
+
     const {
   name,
   slug,
@@ -216,9 +224,14 @@ export async function PUT(
       updateData.category = resolvedCategory;
     }
 
+    const tagUnset =
+      tagUpdate?.ok && tagUpdate.unset.length
+        ? { $unset: Object.fromEntries(tagUpdate.unset.map((k) => [k, ""])) }
+        : {};
+
     let product = await Product.findByIdAndUpdate(
       id,
-      { $set: updateData },
+      { $set: { ...updateData, ...(tagUpdate?.ok ? tagUpdate.set : {}) }, ...tagUnset },
       { returnDocument: "after", runValidators: true }
     );
 

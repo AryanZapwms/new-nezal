@@ -55,6 +55,9 @@ export interface ProductDetail {
   keyIngredients?: { name: string; benefit: string }[]
   amazonUrl?: string
   isBestSeller?: boolean
+  productTag?: string
+  productTagText?: string
+  productTagStyle?: string
   flashSale?: {
     saleId: string
     saleName: string

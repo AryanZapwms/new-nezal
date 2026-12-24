@@ -19,7 +19,7 @@ export async function GET(
     const ritual = await Ritual.findOne({ slug, isActive: true })
       .populate({
         path: "products",
-        select: "name slug price discountPrice image images variantLabel skinTypes concerns keyIngredients sizes stock company",
+        select: "name slug price discountPrice image images variantLabel skinTypes concerns keyIngredients sizes stock company productTag productTagText productTagStyle",
         populate: { path: "company", select: "name slug" },
       })
       .populate({

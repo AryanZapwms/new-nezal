@@ -13,6 +13,9 @@ interface FlashSaleProduct {
   image: string
   company: { _id: string; name: string; slug: string }
   stock?: number
+  productTag?: string
+  productTagText?: string
+  productTagStyle?: string
 }
 
 interface FlashSale {
@@ -161,6 +164,9 @@ export default function FlashDeal({ sale }: { sale: FlashSale }) {
                 image={product.image}
                 company={product.company}
                 stock={product.stock}
+                productTag={product.productTag}
+                productTagText={product.productTagText}
+                productTagStyle={product.productTagStyle}
                 size="sm"
               />
             </div>

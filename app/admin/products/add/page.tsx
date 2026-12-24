@@ -17,6 +17,7 @@ import { ParsedProductData } from "@/lib/parseQuickPaste"
 
 import SizeForm, { Size, emptySize } from "@/components/admin/size-form"
 import SizeCard from "@/components/admin/size-card"
+import { ProductTagField, EMPTY_TAG_VALUE, tagFormError, tagRequestFields, type TagFormValue } from "@/components/admin/product-tag-field"
 
 interface Company { _id: string; name: string }
 interface Category {
@@ -92,6 +93,7 @@ export default function AddProductPage() {
     gstPercent: "",
     hsn: "",
   })
+  const [productTag, setProductTag] = useState<TagFormValue>(EMPTY_TAG_VALUE)
   const [keyIngredients, setKeyIngredients] = useState<KeyIngredient[]>([])
   const [keyIngInput, setKeyIngInput] = useState<KeyIngredient>({ name: "", benefit: "" })
   const [results, setResults] = useState<Array<{ image: string; title: string; text: string }>>([])
@@ -218,6 +220,8 @@ const [sizeInput, setSizeInput] = useState<Size>(emptySize())
     e.preventDefault()
     if (imageUrls.length === 0) { setMessage("Please add at least one image."); return }
     if (!formData.mainCategory) { setMessage("Please select a main category."); return }
+    const tagError = tagFormError(productTag)
+    if (tagError) { setMessage(tagError); return }
     setLoading(true); setMessage("")
     try {
       const bodyData = {
@@ -258,6 +262,7 @@ const [sizeInput, setSizeInput] = useState<Size>(emptySize())
         keyIngredients,
         gstPercent: formData.gstPercent ? Number(formData.gstPercent) : undefined,
         hsn: formData.hsn.trim(),
+        ...tagRequestFields(productTag),
       }
       const res = await fetch("/api/products", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(bodyData) })
       const responseData = await res.json()
@@ -473,6 +478,11 @@ const [sizeInput, setSizeInput] = useState<Size>(emptySize())
                 </div>
               </div>
             )}
+          </SectionCard>
+
+          {/* Product tag */}
+          <SectionCard icon={Tag} title="Product tag" subtitle="The label in the top-right corner of the product image, on the product page and product cards">
+            <ProductTagField value={productTag} onChange={setProductTag} isBestSeller={formData.isBestSeller} previewImage={imageUrls[0]} />
           </SectionCard>
 
          {/* Sizes */}

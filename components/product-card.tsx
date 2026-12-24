@@ -16,6 +16,8 @@ import { BULK_ORDER_LIMIT } from "@/lib/config";
 import { useCartStore } from "@/lib/store/cart-store";
 import { useToast } from "@/hooks/use-toast";
 import { WishlistButton } from "@/components/wishlist-button";
+import { ProductTagLabel } from "@/components/product-tag-label";
+import { resolveProductTag } from "@/lib/product-tags";
 
 import {
   Phone,
@@ -78,8 +80,13 @@ interface ProductCardProps {
   // Present whenever the product is currently part of an active flash sale.
   // Comes straight through from the product API responses — see lib/flashSale.ts
   flashSale?: FlashSaleInfo | null;
-  // Admin-set flag on the product itself — shows a "Best Seller" ribbon.
+  // Admin-set flag on the product itself — "Automatic" product tags show
+  // "Bestseller" for it (lib/product-tags.ts).
   isBestSeller?: boolean;
+  // Product tag chosen in the admin form; absent = Automatic
+  productTag?: string;
+  productTagText?: string;
+  productTagStyle?: string;
 
   // ── New optional fields — all gracefully hidden if not provided ──
   badges?: ProductBadge[];
@@ -146,6 +153,9 @@ export default function ProductCard({
   stock = 0,
   flashSale = null,
   isBestSeller = false,
+  productTag,
+  productTagText,
+  productTagStyle,
   badges = [],
   shortDescription,
   rating,
@@ -266,6 +276,11 @@ export default function ProductCard({
 
   const visibleBadges = badges.slice(0, 2);
 
+  // During a flash sale the card shows the Flash Sale ribbon; an Automatic tag
+  // stays hidden then, as the Best Seller ribbon did. A chosen tag still shows.
+  const resolvedTag = resolveProductTag({ productTag, productTagText, productTagStyle, isBestSeller });
+  const tag = resolvedTag && !(flashSale && resolvedTag.automatic) ? resolvedTag : null;
+
   const visibleIngredients = ingredients.slice(0, MAX_VISIBLE_INGREDIENTS);
   const extraIngredientCount = Math.max(0, ingredients.length - MAX_VISIBLE_INGREDIENTS);
 
@@ -367,8 +382,8 @@ export default function ProductCard({
           className="relative overflow-hidden bg-[var(--color-bg-cream)]"
           style={{ aspectRatio: "1 / 1" }}
         >
-          {/* FLASH SALE RIBBON — takes priority over Best Seller; only one ribbon at a time */}
-          {flashSale ? (
+          {/* FLASH SALE RIBBON — top-left */}
+          {flashSale && (
             <div className="absolute -left-10 top-4 z-20 w-36 -rotate-45 overflow-hidden">
               <div
                 className="flex items-center justify-center gap-1 py-1 text-[10px] font-bold uppercase tracking-wider text-white shadow-md"
@@ -378,25 +393,21 @@ export default function ProductCard({
                 Flash Sale
               </div>
             </div>
-          ) : (
-            isBestSeller && (
-              <div className="absolute -left-10 top-4 z-20 w-36 -rotate-45 overflow-hidden">
-                <div
-                  className="flex items-center justify-center gap-1 py-1 text-[10px] font-bold uppercase tracking-wider shadow-md"
-                  style={{ backgroundColor: "#1a3a2a", color: "#e8cf9e" }}
-                >
-                  <Flame className="h-3 w-3 fill-current" />
-                  Best Seller
-                </div>
-              </div>
-            )
           )}
+
+          {/* PRODUCT TAG — top-right, just below the wishlist heart (32px below
+              640px, 48px from sm: up), so it never covers the heart */}
+          <ProductTagLabel
+            tag={tag}
+            size="card"
+            className="absolute right-2 top-[44px] z-20 max-w-[calc(100%-1rem)] sm:right-3 sm:top-16 sm:max-w-[calc(100%-1.5rem)]"
+          />
 
           {/* QUALITY / STATUS BADGES — top-left, stacked, max 2 */}
           {visibleBadges.length > 0 && (
             <div
               className={`absolute left-3 z-20 flex flex-col gap-1.5 ${
-                flashSale || isBestSeller ? "top-12" : "top-3"
+                flashSale ? "top-12" : "top-3"
               }`}
             >
               {visibleBadges.map((badge) => {

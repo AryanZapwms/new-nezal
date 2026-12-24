@@ -44,6 +44,9 @@ interface RitualProduct {
   keyIngredients?: { name: string; benefit: string }[]
   sizes?: any[]
   stock?: number
+  productTag?: string
+  productTagText?: string
+  productTagStyle?: string
   company: { name: string; slug: string }
 }
 
@@ -310,6 +313,9 @@ export default function RitualPage() {
             hasMultipleSizes={!!product.sizes?.length}
             sizes={product.sizes as any}
             stock={product.stock}
+            productTag={product.productTag}
+            productTagText={product.productTagText}
+            productTagStyle={product.productTagStyle}
           />
         ))}
       </div>

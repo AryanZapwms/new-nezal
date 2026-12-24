@@ -29,6 +29,9 @@ interface Product {
   keyIngredients?: KeyIngredient[]
   collectionSlug?: string
   isBestSeller?: boolean
+  productTag?: string
+  productTagText?: string
+  productTagStyle?: string
   sizes?: {
     size: string
     unit: string
@@ -829,6 +832,9 @@ export default function ConcernPage() {
   stock={product.stock}
   flashSale={product.flashSale}
   isBestSeller={product.isBestSeller}
+  productTag={product.productTag}
+  productTagText={product.productTagText}
+  productTagStyle={product.productTagStyle}
 />
                 </div>
               ))}

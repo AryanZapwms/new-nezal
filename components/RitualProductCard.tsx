@@ -19,6 +19,8 @@
 import Image from "next/image"
 import { useRouter } from "next/navigation"
 import { useState } from "react"
+import { ProductTagLabel } from "@/components/product-tag-label"
+import { resolveProductTag } from "@/lib/product-tags"
 
 interface Size {
   size: string
@@ -39,6 +41,11 @@ interface RitualProductCardProps {
   hasMultipleSizes?: boolean
   sizes?: Size[]
   stock?: number
+  // Product tag chosen in the admin form (lib/product-tags.ts); absent = Automatic,
+  // which shows nothing here because ritual cards never showed the Best Seller ribbon
+  productTag?: string
+  productTagText?: string
+  productTagStyle?: string
 }
 
 // A product's `size` field sometimes already includes the unit (e.g. "250ml"),
@@ -57,6 +64,9 @@ export default function RitualProductCard({
   hasMultipleSizes = false,
   sizes = [],
   stock = 0,
+  productTag,
+  productTagText,
+  productTagStyle,
 }: RitualProductCardProps) {
   const router = useRouter()
   const [imgLoaded, setImgLoaded] = useState(false)
@@ -122,6 +132,13 @@ export default function RitualProductCard({
             {discount}% OFF
           </div>
         )}
+
+        {/* Product tag — top-right; below the discount / Out of Stock row when either shows */}
+        <ProductTagLabel
+          tag={resolveProductTag({ productTag, productTagText, productTagStyle })}
+          size="card"
+          className={`absolute right-3 z-20 max-w-[calc(100%-1.5rem)] ${discount > 0 || selectedIsOutOfStock ? "top-[44px]" : "top-3"}`}
+        />
 
         {selectedIsOutOfStock && (
           <div className="absolute left-3 top-3 z-20 rounded-full bg-neutral-800/80 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wide text-white">
