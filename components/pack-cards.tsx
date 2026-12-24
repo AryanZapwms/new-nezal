@@ -16,12 +16,16 @@ interface PackCardsProps<T> {
 }
 
 export function PackCards<T>({ options, selectedIndex, onSelect, className = "" }: PackCardsProps<T>) {
+  // Labels can wrap to two lines and grow upwards from the card's top edge,
+  // so every card's content starts at the same height. The extra top space
+  // keeps a two-line label inside the scrolling row.
+  const hasLabel = options.some((option) => option.label)
   return (
     <div
       role="radiogroup"
       aria-label="Choose a pack"
       data-pack-cards
-      className={`-mx-1 flex snap-x snap-mandatory gap-2 overflow-x-auto px-1 pb-1 pt-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden ${className}`}
+      className={`-mx-1 flex snap-x snap-mandatory gap-2 overflow-x-auto px-1 pb-1 ${hasLabel ? "pt-6" : "pt-3"} [scrollbar-width:none] [&::-webkit-scrollbar]:hidden ${className}`}
     >
       {options.map((option) => {
         const selected = option.index === selectedIndex
@@ -46,7 +50,8 @@ export function PackCards<T>({ options, selectedIndex, onSelect, className = "" 
           >
             {option.label && (
               <span
-                className="absolute -top-2.5 left-1.5 max-w-[calc(100%-0.75rem)] truncate rounded-full px-2 py-0.5 text-[10px] font-bold leading-tight text-white"
+                data-pack-label
+                className="absolute bottom-[calc(100%-0.625rem)] left-1.5 max-w-[calc(100%-0.75rem)] rounded-[10px] px-2 py-0.5 text-[10px] font-bold leading-tight text-white [overflow-wrap:anywhere]"
                 style={{ backgroundColor: "#1e3a28" }}
               >
                 {option.label}
