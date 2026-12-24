@@ -18,6 +18,7 @@ import { useToast } from "@/hooks/use-toast";
 import { WishlistButton } from "@/components/wishlist-button";
 import { ProductTagLabel } from "@/components/product-tag-label";
 import { resolveProductTag } from "@/lib/product-tags";
+import { shopperSizes } from "@/lib/product-packs";
 
 import {
   Phone,
@@ -177,9 +178,10 @@ export default function ProductCard({
 
   // ── Defensive de-dupe — protects the UI even if the source data has
   //    genuine duplicate size entries (e.g. "500ml" saved twice in admin) ──
+  //    Packs and hidden sizes are never offered on a card (lib/product-packs.ts).
   const sizes = useMemo(() => {
     const seen = new Set<string>();
-    return rawSizes.filter((s) => {
+    return shopperSizes(rawSizes).filter((s) => {
       const key = `${s.size}-${s.unit}-${s.quantity}`;
       if (seen.has(key)) return false;
       seen.add(key);

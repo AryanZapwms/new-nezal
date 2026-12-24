@@ -1,6 +1,7 @@
 // lib/models/product.ts
 import mongoose from "mongoose"
 import { CUSTOM_TAG_MAX_LENGTH, PRESET_TAG_IDS } from "../product-tags"
+import { PACK_LABEL_MAX, PACK_MAX, PACK_MIN, PACK_OFFER_MAX, PACK_PERCENT_MAX } from "../product-packs"
 
 const productSchema = new mongoose.Schema(
   {
@@ -190,6 +191,18 @@ gstPercent: {
     length: Number,    // cm
     breadth: Number,   // cm
     height: Number,    // cm
+    // ── Packs and hiding — see lib/product-packs.ts ──
+    // Hidden sizes can't be bought and stay in the Shiprocket catalogue with
+    // stock 0. Saved sizes are never deleted or moved (Shiprocket ids depend
+    // on the position), only hidden. No defaults: absent = visible single.
+    hidden: Boolean,
+    // Set only on packs: how many base units, and the base size's position
+    packOf: { type: Number, min: PACK_MIN, max: PACK_MAX },
+    packBaseIndex: { type: Number, min: 0 },
+    packPricing: { type: String, enum: ["percent", "price"] },
+    packPercentOff: { type: Number, min: 0, max: PACK_PERCENT_MAX },
+    packLabel: { type: String, trim: true, maxlength: PACK_LABEL_MAX },
+    packOffer: { type: String, trim: true, maxlength: PACK_OFFER_MAX },
   },
 ],
 

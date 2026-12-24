@@ -8,6 +8,8 @@
 // storefront showed the customer.
 //
 // Precedence (highest wins):
+//   0. a pack (lib/product-packs.ts — a size with packOf) always costs its own
+//      saved price, flash sale or not; nothing else applies to it
 //   1. an active flash sale (lib/flashSale.ts) — always wins outright while running
 //   2. a manually-set per-size discountPrice (admin size-form override)
 //   3. the product's active direct/collection sale (lib/sale.ts's
@@ -19,6 +21,7 @@
 // getActiveFlashSaleMap()) so they control when/how often it's fetched.
 
 import type { FlashSaleInfo } from "@/lib/flashSale"
+import { isPackSize } from "@/lib/product-packs"
 
 export interface PriceableProduct {
   _id: { toString(): string } | string
@@ -30,6 +33,7 @@ export interface PriceableProduct {
 export interface PriceableSize {
   price: number
   discountPrice?: number | null
+  packOf?: number | null
 }
 
 export interface ResolvedPrice {
@@ -46,6 +50,13 @@ export function resolveCurrentPrice(
   size?: PriceableSize | null
 ): ResolvedPrice {
   const basePrice = size ? size.price : product.price
+
+  if (size && isPackSize(size)) {
+    return size.discountPrice != null && size.discountPrice < basePrice
+      ? { price: basePrice, discountPrice: size.discountPrice, flashSale: null }
+      : { price: basePrice, flashSale: null }
+  }
+
   const flashSale = flashSaleMap.get(product._id.toString()) ?? null
 
   if (flashSale) {

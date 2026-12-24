@@ -12,6 +12,7 @@
 
 import { resolveCurrentPrice } from "@/lib/pricing";
 import type { FlashSaleInfo } from "@/lib/flashSale";
+import { isHiddenSize } from "@/lib/product-packs";
 
 // Single source of truth for Shiprocket's variant-id scheme, used to build
 // ids here AND to reverse them (see the checkout initiator
@@ -57,7 +58,9 @@ function buildVariants(product: any, imageSrc: string, flashSaleMap: Map<string,
         price: String(price),
         compare_at_price: compareAtPrice !== null ? String(compareAtPrice) : null,
         sku: size.sku,
-        quantity: size.stock,
+        // Hidden sizes and packs stay listed (their id must keep its meaning)
+        // but can't be sold: stock 0.
+        quantity: isHiddenSize(size) ? 0 : size.stock,
         created_at: product.createdAt,
         updated_at: product.updatedAt,
         taxable: true,

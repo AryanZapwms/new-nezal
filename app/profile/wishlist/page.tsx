@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { useWishlistStore } from "@/lib/store/wishlist-store"
 import { useCartStore } from "@/lib/store/cart-store"
+import { shopperSizes } from "@/lib/product-packs"
 import { useToast } from "@/hooks/use-toast"
 
 interface Product {
@@ -134,7 +135,7 @@ export default function WishlistPage() {
   }
 
 function handleAddToCart(product: Product) {
-  const size = product.sizes?.[0]
+  const size = shopperSizes(product.sizes)[0]
   if (!size) {
     addToCart({
       productId: product._id,
@@ -200,7 +201,7 @@ function handleAddToCart(product: Product) {
         ) : (
           <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-5">
             {products.map((product) => {
-              const size = product.sizes?.[0]
+              const size = shopperSizes(product.sizes)[0]
               const price = size ? (size.discountPrice ?? size.price) : (product.discountPrice ?? product.price)
               const originalPrice = size
                 ? (size.discountPrice ? size.price : undefined)

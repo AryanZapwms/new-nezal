@@ -30,6 +30,7 @@ import { computeHmac } from "@/lib/shiprocket-hmac";
 import { sendCapiPurchaseEvent, type RequestMeta } from "@/lib/meta-capi";
 import { isWithinPurchaseTrackingWindow, purchaseTrackingData } from "@/lib/meta-purchase";
 import { saveFastrrCustomer, isFastrrPlaceholderEmail } from "@/lib/fastrr-customers";
+import { isHiddenSize } from "@/lib/product-packs";
 
 // Duplicated in app/api/orders/route.ts and lib/shiprocket.ts too — kept as
 // a local copy rather than a shared import since each of those call sites
@@ -301,6 +302,12 @@ async function buildOrderDocument(payload: any, payment: ReturnType<typeof class
     }
 
     const { size } = resolved;
+    // Hidden sizes are listed with stock 0, so this shouldn't happen; the
+    // customer has already checked out, so keep the line but flag it.
+    if (size && isHiddenSize(size)) {
+      needsReview = true;
+      reviewNotes.push(`variant_id "${variantId}" is the hidden size "${size.size}" of ${product.name} — check this order.`);
+    }
 
     // Never trust any price implied by the payload — resolve the real,
     // current selling price server-side exactly like every other order

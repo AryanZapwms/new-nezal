@@ -21,6 +21,7 @@ import { useRouter } from "next/navigation"
 import { useState } from "react"
 import { ProductTagLabel } from "@/components/product-tag-label"
 import { resolveProductTag } from "@/lib/product-tags"
+import { shopperSizes } from "@/lib/product-packs"
 
 interface Size {
   size: string
@@ -62,12 +63,14 @@ export default function RitualProductCard({
   image,
   company,
   hasMultipleSizes = false,
-  sizes = [],
+  sizes: rawSizes = [],
   stock = 0,
   productTag,
   productTagText,
   productTagStyle,
 }: RitualProductCardProps) {
+  // Packs and hidden sizes are never offered here (lib/product-packs.ts)
+  const sizes = shopperSizes(rawSizes)
   const router = useRouter()
   const [imgLoaded, setImgLoaded] = useState(false)
   const [imgError, setImgError] = useState(false)

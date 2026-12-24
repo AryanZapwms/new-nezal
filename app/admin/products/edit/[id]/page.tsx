@@ -14,6 +14,8 @@ import QuickPasteBox from "@/components/QuickPasteBox"
 import { ParsedProductData } from "@/lib/parseQuickPaste"
 import SizeForm, { Size, emptySize } from "@/components/admin/size-form"
 import SizeCard from "@/components/admin/size-card"
+import { ProductPacksField } from "@/components/admin/product-packs-field"
+import { isPackSize, removeUnsavedSize } from "@/lib/product-packs"
 import { ProductTagField, EMPTY_TAG_VALUE, tagFormError, tagFormValueOf, tagRequestFields, type TagFormValue } from "@/components/admin/product-tag-field"
 
 interface Company { _id: string; name: string }
@@ -326,7 +328,14 @@ export default function EditProductPage() {
     })
     setSizeInput(createEmptySize()); setEditingSizeIndex(null); setMessage("")
   }
-  const removeSize = (index: number) => { setSizes((prev) => prev.filter((_, i) => i !== index)); if (editingSizeIndex === index) { setSizeInput(createEmptySize()); setEditingSizeIndex(null) } }
+  // Only sizes added since the last save can be removed; saved ones are hidden
+  const removeSize = (index: number) => {
+    const result = removeUnsavedSize(sizes, index)
+    if (!result.ok) { setMessage(result.error); return }
+    setSizes(result.sizes)
+    if (editingSizeIndex !== null) { setSizeInput(createEmptySize()); setEditingSizeIndex(null) }
+  }
+  const toggleSizeHidden = (index: number) => setSizes((prev) => prev.map((s, i) => (i === index ? { ...s, hidden: !s.hidden } : s)))
   const handleEditSize = (index: number) => { setSizeInput({ ...sizes[index] }); setEditingSizeIndex(index) }
   const handleCancelEditSize = () => { setSizeInput(createEmptySize()); setEditingSizeIndex(null) }
 
@@ -412,7 +421,7 @@ export default function EditProductPage() {
       setMessage("Product updated successfully!")
       setTimeout(() => router.push("/admin/products"), 1500)
     } catch (error) {
-      setMessage("Error updating product. Please try again.")
+      setMessage(error instanceof Error && error.message ? error.message : "Error updating product. Please try again.")
       console.error("Error:", error)
     } finally { setSubmitting(false) }
   }
@@ -683,17 +692,23 @@ export default function EditProductPage() {
     onCancel={handleCancelEditSize}
     isEditing={editingSizeIndex !== null}
   />
-  {sizes.length > 0 && (
+  {sizes.some((s) => !isPackSize(s)) && (
     <div>
-      <label className={labelCls}>Added sizes ({sizes.length})</label>
+      <label className={labelCls}>Added sizes ({sizes.filter((s) => !isPackSize(s)).length})</label>
       <div className="space-y-2">
-        {sizes.map((size, index) => (
-          <SizeCard key={index} size={size} onEdit={() => handleEditSize(index)} onRemove={() => removeSize(index)} />
+        {sizes.map((size, index) => isPackSize(size) ? null : (
+          <SizeCard key={index} size={size} onEdit={() => handleEditSize(index)} onRemove={() => removeSize(index)} onToggleHidden={() => toggleSizeHidden(index)} />
         ))}
       </div>
+      <p className="text-xs text-gray-400 mt-2">Saved sizes can't be removed or reordered, because Shiprocket identifies them by position. Hide a size to stop selling it.</p>
     </div>
   )}
 </SectionCard>
+
+          {/* Packs */}
+          <SectionCard icon={Package} title="Packs" subtitle="Pack of 2, 3… of a single size, each with its own price, stock, SKU and box">
+            <ProductPacksField sizes={sizes} onChange={setSizes} productWeight={Number(formData.weight) || undefined} />
+          </SectionCard>
 
           {/* Ingredients & usage */}
           <SectionCard icon={FlaskConical} title="Ingredients & usage">

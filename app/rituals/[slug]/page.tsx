@@ -15,6 +15,7 @@ import { useCartStore } from "@/lib/store/cart-store"
 import { useToast } from "@/hooks/use-toast"
 import { ShoppingBag, Phone } from "lucide-react"
 import { BULK_ORDER_LIMIT } from "@/lib/config"
+import { shopperSizes } from "@/lib/product-packs"
 import {
   Dialog,
   DialogContent,
@@ -121,9 +122,11 @@ export default function RitualPage() {
   // for. So we always add every product, no size limit.
   setAddingRitual(true)
   ritual.products.forEach((product) => {
-    const hasSizes = !!product.sizes?.length
+    // Packs and hidden sizes are never added from a ritual
+    const buyableSizes = shopperSizes(product.sizes)
+    const hasSizes = buyableSizes.length > 0
     const cheapestSize = hasSizes
-      ? [...product.sizes!].sort((a, b) => {
+      ? [...buyableSizes].sort((a, b) => {
           const effA = sizeSalePrice(product, a) ?? a.price
           const effB = sizeSalePrice(product, b) ?? b.price
           return effA - effB

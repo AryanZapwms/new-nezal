@@ -13,6 +13,7 @@ import { computeEffectiveSale } from "@/lib/sale";
 import { notifyProductWebhook } from "@/lib/shiprocket-webhooks";
 import { listProducts } from "@/lib/product-listing";
 import { parseTagInput } from "@/lib/product-tags";
+import { prepareSizesForSave } from "@/lib/product-packs";
 
 // ── FIX: normalize any value (string with commas/newlines, or array) → string[] ──
 function normalizeStringArray(val: any): string[] {
@@ -121,6 +122,16 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: tagUpdate.error }, { status: 400 });
     }
 
+    // Sizes and packs: checked, and packs priced from their base size
+    let preparedSizes = sizes;
+    if (sizes !== undefined && sizes !== null) {
+      const prepared = prepareSizesForSave(sizes, []);
+      if (!prepared.ok) {
+        return NextResponse.json({ error: prepared.error }, { status: 400 });
+      }
+      preparedSizes = prepared.sizes;
+    }
+
     // A direct sale set at creation time counts as the first "most recent"
     // action on this product, same as setting one later via the edit page.
     const pct = salePercentage !== undefined && salePercentage !== "" ? Number(salePercentage) : 0;
@@ -174,7 +185,7 @@ export async function POST(request: Request) {
       suitableFor: normalizeStringArray(suitableFor),
       usage,
       results,
-      sizes,
+      sizes: preparedSizes,
       isActive: isActive ?? true,
       isBestSeller: !!isBestSeller,
       gstPercent: gstPercent !== undefined && gstPercent !== "" ? Number(gstPercent) : null,

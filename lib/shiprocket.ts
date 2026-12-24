@@ -89,9 +89,12 @@ export async function createShiprocketOrderForOrder(
       ? item.product?.sizes?.find((s: any) => s.size === size.size)
       : null;
 
+    // The size or pack name and its own SKU, so the warehouse can tell a
+    // "Pack of 3" or "3+1" from a single; the product's SKU when the size has none.
+    const productName = item.product?.name ?? "Product";
     return {
-      name: item.product?.name ?? "Product",
-      sku: item.product?.sku?.trim() || `NEZAL-${item.product?._id ?? "UNKNOWN"}`,
+      name: size?.size ? `${productName} - ${size.size}` : productName,
+      sku: matchedSize?.sku?.trim() || item.product?.sku?.trim() || `NEZAL-${item.product?._id ?? "UNKNOWN"}`,
       units: item.quantity,
       selling_price: item.price,
       weight: matchedSize?.weight ?? item.product?.weight ?? 0.3,
