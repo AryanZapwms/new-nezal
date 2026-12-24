@@ -673,7 +673,7 @@ const currentImage =
             alt={product.name}
             fill
             sizes="(max-width: 1024px) 100vw, (max-width: 1280px) 50vw, 640px"
-            className="object-contain p-8"
+            className="object-contain"
             priority={idx === 0} // first slide eager; the rest lazy-load (next/image default)
           />
         </div>
@@ -743,10 +743,10 @@ const currentImage =
               </div>
             )}
 
-            {/* Amazon + Wishlist — relocated here for mobile only (judgment call on placement, see chat).
-                Desktop keeps its own copies of these in the info column, untouched. */}
-            <div className="sm:hidden flex gap-2">
-              {product.amazonUrl && (
+            {/* Amazon — mobile only; desktop keeps its own copy in the info column.
+                The wishlist heart moved beside the product name. */}
+            {product.amazonUrl && (
+              <div className="sm:hidden flex gap-2">
                 <a
                   href={buildAmazonLink(product.amazonUrl)}
                   target="_blank"
@@ -761,14 +761,8 @@ const currentImage =
                   <Image src="https://upload.wikimedia.org/wikipedia/commons/a/a9/Amazon_logo.svg" alt="" width={56} height={17} className="object-contain" />
                   Buy on Amazon
                 </a>
-              )}
-              <WishlistButton
-                productId={product._id}
-                productName={product.name}
-                productPrice={displayPrice}
-                className="flex items-center justify-center h-11 w-11 flex-shrink-0 rounded-xl border-2 border-[#dde8de] bg-white"
-              />
-            </div>
+              </div>
+            )}
 
             {/* Product Description card (visible on desktop below images) */}
             <div
@@ -814,9 +808,20 @@ const currentImage =
                   {product.company.name}
                 </p>
               )} */}
-              <h2 className="text-xl md:text-2xl lg:text-3xl font-bold leading-tight" style={{ color: "#1e3a28" }}>
-                {product.name}
-              </h2>
+              <div className="flex items-start gap-2">
+                <h2 className="min-w-0 flex-1 text-xl md:text-2xl lg:text-3xl font-bold leading-tight" style={{ color: "#1e3a28" }}>
+                  {product.name}
+                </h2>
+                {/* Wishlist heart beside the name — mobile only; from 640px up the
+                    full-width wishlist button sits with the Add to Cart buttons.
+                    44px tap area; the negative margin centres it on the first line. */}
+                <WishlistButton
+                  productId={product._id}
+                  productName={product.name}
+                  productPrice={displayPrice}
+                  className="sm:hidden -mt-2.5 -mr-2 flex h-11 w-11 flex-shrink-0 items-center justify-center"
+                />
+              </div>
               <ProductDescription description={product.description} className="mt-2" />
             </div>
 
