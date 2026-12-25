@@ -769,10 +769,12 @@ const navCategories: MenuCategoryGroup[] = useMemo(() => {
                   <>
                   <Link
                     href="/admin"
-                    className="flex items-center gap-2 rounded-full px-4 py-2 bg-[#efb01d] text-white text-sm font-semibold hover:bg-green-700 transition-colors"
+                    aria-label="Dashboard"
+                    className="flex items-center gap-2 rounded-full px-2.5 sm:px-4 py-2 bg-[#efb01d] text-white text-sm font-semibold hover:bg-green-700 transition-colors"
                   >
                     <LayoutDashboard className="h-4 w-4" />
-                    Dashboard
+                    {/* Icon only below 640px: with the text, this row was wider than a phone screen */}
+                    <span className="hidden sm:inline">Dashboard</span>
                   </Link>
               
 

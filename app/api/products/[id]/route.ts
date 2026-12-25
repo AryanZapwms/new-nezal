@@ -9,6 +9,8 @@ import "@/lib/models/collection";
 import { getProductDetail } from "@/lib/product-detail";
 import { setDirectSale, clearDirectSale } from "@/lib/sale";
 import { notifyProductWebhook } from "@/lib/shiprocket-webhooks";
+import { parseTagInput } from "@/lib/product-tags";
+import { prepareSizesForSave } from "@/lib/product-packs";
 
 export const dynamic = "force-dynamic";
 
@@ -129,6 +131,13 @@ export async function PUT(
 
     const body = await request.json();
 
+    // Product tag: validated before anything is written. null = the request
+    // doesn't mention the tag, so the saved one is left as it is.
+    const tagUpdate = parseTagInput(body);
+    if (tagUpdate && !tagUpdate.ok) {
+      return NextResponse.json({ error: tagUpdate.error }, { status: 400 });
+    }
+
     const {
   name,
   slug,
@@ -216,9 +225,29 @@ export async function PUT(
       updateData.category = resolvedCategory;
     }
 
+    // Sizes and packs: checked against the saved ones before anything is
+    // written. Saved sizes can't be deleted or reordered (Shiprocket ids
+    // depend on their position) and packs are re-priced from their base size.
+    if (sizes !== undefined) {
+      const saved: any = await Product.findById(id).select("sizes").lean();
+      if (!saved) {
+        return NextResponse.json({ error: "Product not found" }, { status: 404 });
+      }
+      const prepared = prepareSizesForSave(sizes, saved.sizes ?? []);
+      if (!prepared.ok) {
+        return NextResponse.json({ error: prepared.error }, { status: 400 });
+      }
+      updateData.sizes = prepared.sizes;
+    }
+
+    const tagUnset =
+      tagUpdate?.ok && tagUpdate.unset.length
+        ? { $unset: Object.fromEntries(tagUpdate.unset.map((k) => [k, ""])) }
+        : {};
+
     let product = await Product.findByIdAndUpdate(
       id,
-      { $set: updateData },
+      { $set: { ...updateData, ...(tagUpdate?.ok ? tagUpdate.set : {}) }, ...tagUnset },
       { returnDocument: "after", runValidators: true }
     );
 

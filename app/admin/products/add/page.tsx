@@ -17,6 +17,9 @@ import { ParsedProductData } from "@/lib/parseQuickPaste"
 
 import SizeForm, { Size, emptySize } from "@/components/admin/size-form"
 import SizeCard from "@/components/admin/size-card"
+import { ProductPacksField } from "@/components/admin/product-packs-field"
+import { isPackSize, removeUnsavedSize } from "@/lib/product-packs"
+import { ProductTagField, EMPTY_TAG_VALUE, tagFormError, tagRequestFields, type TagFormValue } from "@/components/admin/product-tag-field"
 
 interface Company { _id: string; name: string }
 interface Category {
@@ -92,6 +95,7 @@ export default function AddProductPage() {
     gstPercent: "",
     hsn: "",
   })
+  const [productTag, setProductTag] = useState<TagFormValue>(EMPTY_TAG_VALUE)
   const [keyIngredients, setKeyIngredients] = useState<KeyIngredient[]>([])
   const [keyIngInput, setKeyIngInput] = useState<KeyIngredient>({ name: "", benefit: "" })
   const [results, setResults] = useState<Array<{ image: string; title: string; text: string }>>([])
@@ -188,7 +192,11 @@ const [sizeInput, setSizeInput] = useState<Size>(emptySize())
   setMessage("")
 }
 
-  const removeSize = (index: number) => setSizes((prev) => prev.filter((_, i) => i !== index))
+  const removeSize = (index: number) => {
+    const result = removeUnsavedSize(sizes, index)
+    if (!result.ok) { setMessage(result.error); return }
+    setSizes(result.sizes)
+  }
 
   const handleResultFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files; if (!files) return
@@ -218,6 +226,8 @@ const [sizeInput, setSizeInput] = useState<Size>(emptySize())
     e.preventDefault()
     if (imageUrls.length === 0) { setMessage("Please add at least one image."); return }
     if (!formData.mainCategory) { setMessage("Please select a main category."); return }
+    const tagError = tagFormError(productTag)
+    if (tagError) { setMessage(tagError); return }
     setLoading(true); setMessage("")
     try {
       const bodyData = {
@@ -258,6 +268,7 @@ const [sizeInput, setSizeInput] = useState<Size>(emptySize())
         keyIngredients,
         gstPercent: formData.gstPercent ? Number(formData.gstPercent) : undefined,
         hsn: formData.hsn.trim(),
+        ...tagRequestFields(productTag),
       }
       const res = await fetch("/api/products", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(bodyData) })
       const responseData = await res.json()
@@ -266,7 +277,7 @@ const [sizeInput, setSizeInput] = useState<Size>(emptySize())
       setMessage("Product created successfully!")
       setTimeout(() => router.push("/admin/products"), 1500)
     } catch (error) {
-      setMessage("Error creating product. Please try again.")
+      setMessage(error instanceof Error && error.message ? error.message : "Error creating product. Please try again.")
       console.error("Error:", error)
     } finally { setLoading(false) }
   }
@@ -475,6 +486,11 @@ const [sizeInput, setSizeInput] = useState<Size>(emptySize())
             )}
           </SectionCard>
 
+          {/* Product tag */}
+          <SectionCard icon={Tag} title="Product tag" subtitle="The label in the top-right corner of the product image, on the product page and product cards">
+            <ProductTagField value={productTag} onChange={setProductTag} isBestSeller={formData.isBestSeller} previewImage={imageUrls[0]} />
+          </SectionCard>
+
          {/* Sizes */}
 <SectionCard icon={Tag} title="Product sizes" subtitle="Optional — each size can have its own price, stock, and shipping">
   <SizeForm
@@ -482,17 +498,22 @@ const [sizeInput, setSizeInput] = useState<Size>(emptySize())
     onChange={setSizeInput}
     onSubmit={handleAddSize}
   />
-  {sizes.length > 0 && (
+  {sizes.some((s) => !isPackSize(s)) && (
     <div>
-      <label className={labelCls}>Added sizes ({sizes.length})</label>
+      <label className={labelCls}>Added sizes ({sizes.filter((s) => !isPackSize(s)).length})</label>
       <div className="space-y-2">
-        {sizes.map((size, index) => (
+        {sizes.map((size, index) => isPackSize(size) ? null : (
           <SizeCard key={index} size={size} onRemove={() => removeSize(index)} />
         ))}
       </div>
     </div>
   )}
 </SectionCard>
+
+          {/* Packs */}
+          <SectionCard icon={Package} title="Packs" subtitle="Pack of 2, 3… of a single size, each with its own price, stock, SKU and box">
+            <ProductPacksField sizes={sizes} onChange={setSizes} productWeight={Number(formData.weight) || undefined} />
+          </SectionCard>
 
           {/* Ingredients & usage */}
           <SectionCard icon={FlaskConical} title="Ingredients & usage">

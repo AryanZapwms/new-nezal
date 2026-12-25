@@ -58,6 +58,9 @@ interface Product {
   concerns?: string[]
   keyIngredients?: KeyIngredient[]
   isBestSeller?: boolean
+  productTag?: string
+  productTagText?: string
+  productTagStyle?: string
   sizes?: {
     size: string
     unit: string
@@ -389,6 +392,9 @@ function VariantGrid({ products }: { products: Product[] }) {
       stock={product.stock}
       flashSale={product.flashSale}
       isBestSeller={product.isBestSeller}
+      productTag={product.productTag}
+      productTagText={product.productTagText}
+      productTagStyle={product.productTagStyle}
       
     />
   </div>

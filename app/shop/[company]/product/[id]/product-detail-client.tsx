@@ -21,7 +21,11 @@ import { useRouter } from "next/navigation"
 import ProductDescription from "@/components/ProductDescription"
 import ProductSections from "@/components/ProductSections"
 import { WishlistButton } from "@/components/wishlist-button"
+import { ProductTagLabel } from "@/components/product-tag-label"
+import { resolveProductTag } from "@/lib/product-tags"
 import { useShiprocketCheckout } from "@/hooks/use-shiprocket-checkout"
+import { PackCards } from "@/components/pack-cards"
+import { buildPackOptions, isPackSize, percentOffOf, shopperSizesWithIndex, type PackOption } from "@/lib/product-packs"
 import type { ProductDetail as Product, ProductSize as Size } from "@/lib/product-detail"
 
 
@@ -118,6 +122,9 @@ interface SuggestedProduct {
   image: string
   company: { name: string; slug: string }
   isBestSeller?: boolean
+  productTag?: string
+  productTagText?: string
+  productTagStyle?: string
   stock?: number
   sizes?: Size[]
   flashSale?: {
@@ -213,9 +220,27 @@ function parseProductReview(review: any): ProductReview {
 }
 
 // ── Pricing ───────────────────────────────────────────────
-// The size the page opens on: the first one in stock (none when all are out).
+// The size the page opens on: the first single size in stock. When every
+// single is sold out, the first in-stock pack shown for one (none otherwise).
+// Packs and hidden sizes are never picked here (lib/product-packs.ts).
 function getDefaultSize(product: Product): Size | null {
-  return product.sizes?.find((s) => s.stock > 0) ?? null
+  const singles = shopperSizesWithIndex(product.sizes)
+  const inStock = singles.find(({ size }) => size.stock > 0)
+  if (inStock) return inStock.size
+  for (const { index } of singles) {
+    const pack = getPackOptions(product, index).find((o) => o.packOf > 1 && !o.outOfStock)
+    if (pack) return pack.size
+  }
+  return null
+}
+
+// The pack cards for the single size at baseIndex ("Pack of 1", then its
+// visible packs that cost less than buying singles), priced as on screen.
+function getPackOptions(product: Product, baseIndex: number): PackOption<Size>[] {
+  return buildPackOptions(product.sizes, baseIndex, (s) => {
+    const { currentPrice, currentDiscountPrice } = getSizePricing(product, s)
+    return { price: currentPrice, payable: currentDiscountPrice || currentPrice }
+  })
 }
 
 // Full and discounted price for a size, or for the product itself when no
@@ -236,6 +261,12 @@ function getSizePricing(product: Product, size: Size | null) {
       : product.discountPrice != null && product.discountPrice < basePrice && basePrice > 0
       ? (basePrice - product.discountPrice) / basePrice
       : 0
+
+  // A pack always costs its own saved price, flash sale or not (lib/pricing.ts)
+  if (size && isPackSize(size)) {
+    const packPrice = size.discountPrice != null && size.discountPrice < size.price ? size.discountPrice : undefined
+    return { currentPrice, currentDiscountPrice: packPrice, percentOff }
+  }
 
   const currentDiscountPrice = product.flashSale
     ? getFlashPrice(currentPrice, product.flashSale)
@@ -301,6 +332,13 @@ const ProductDetailClient = memo(function ProductDetailClient({ product, initial
   const [selectedImage, setSelectedImage] = useState(0)
   // Opens on the first in-stock size, already in the server-rendered HTML
   const [selectedSize, setSelectedSize] = useState<Size | null>(() => getDefaultSize(product))
+  // selectedSize is a single size or a pack; the size selector highlights the
+  // single (the pack's base), the pack cards highlight selectedSize itself.
+  const selectedIsPack = isPackSize(selectedSize)
+  const indexOfSize = (s: Size | null) =>
+    s ? (product.sizes ?? []).findIndex((x) => x.size === s.size && x.unit === s.unit) : -1
+  const selectedIndex = indexOfSize(selectedSize)
+  const selectedBaseIndex = selectedIsPack ? (selectedSize?.packBaseIndex ?? -1) : selectedIndex
   const [reviews] = useState<ProductReview[]>(() => (initialReviews?.reviews || []).map(parseProductReview))
   const [reviewSummary] = useState<ReviewSummary>(() => parseReviewSummary(initialReviews?.summary))
   const [submittingReview, setSubmittingReview] = useState(false)
@@ -465,7 +503,8 @@ const ProductDetailClient = memo(function ProductDetailClient({ product, initial
   selectedSize: selectedSize
     ? { ...selectedSize, discountPrice: currentDiscountPrice }
     : undefined,
-  flashSale: product.flashSale,
+  // A pack keeps its own price, so it isn't a flash-sale item
+  flashSale: selectedIsPack ? undefined : product.flashSale,
 }, getEngageDetails(product))
     // addItem() fires the AddToCart pixel and Engage 360 addtocart events itself (lib/store/cart-store.ts)
     toast({ title: "Added to cart!", description: `${quantity} × ${product.name}${selectedSize ? ` (${selectedSize.size}${selectedSize.unit})` : ""} added.` })
@@ -500,7 +539,7 @@ addItem({
   selectedSize: selectedSize
     ? { ...selectedSize, discountPrice: currentDiscountPrice }
     : undefined,
-  flashSale: product.flashSale,
+  flashSale: selectedIsPack ? undefined : product.flashSale,
 }, getEngageDetails(product))
 
 // Shiprocket checkout needs the FULL current cart (same as /checkout
@@ -574,7 +613,9 @@ initiateCheckout(event, useCartStore.getState().items, "/checkout")
       // A size with its own sale price (e.g. a 3+1 pack) isn't priced by the
       // product's sale %, so its badge comes from the prices on screen
       const sizeHasOwnSalePrice = selectedSize?.discountPrice != null
-      const discount = product?.flashSale
+      const discount = selectedIsPack
+  ? percentOffOf(currentPrice, displayPrice)
+  : product?.flashSale
   ? Math.round(product.flashSale.discountPercent)
   : !sizeHasOwnSalePrice && product?.salePercentage != null && product.salePercentage > 0
   ? Math.round(product.salePercentage)
@@ -582,6 +623,10 @@ initiateCheckout(event, useCartStore.getState().items, "/checkout")
   ? Math.round(((currentPrice - currentDiscountPrice) / currentPrice) * 100)
   : 0
       const hasSizes = product?.sizes && product.sizes.length > 0
+      // Size selector: single sizes only; packs appear as cards below it
+      const singleSizes = shopperSizesWithIndex(product?.sizes)
+      const packOptions = selectedBaseIndex >= 0 ? getPackOptions(product, selectedBaseIndex) : []
+      const firstBuyablePack = (baseIndex: number) => getPackOptions(product, baseIndex).find((o) => o.packOf > 1 && !o.outOfStock)
       const isOutOfStock = hasSizes ? !selectedSize || selectedSize.stock <= 0 : (product?.stock ?? 0) <= 0
       // Spinner while checkout starts or the widget script is still loading
       // (the button stays clickable for the latter — the tap waits for it)
@@ -646,17 +691,12 @@ const currentImage =
     </div>
   )}
 
-  {product.isBestSeller && (
-    <div className="absolute -right-11 top-5 z-10 w-40 rotate-45 overflow-hidden">
-      <div
-        className="flex items-center justify-center gap-1.5 py-1.5 text-xs font-bold uppercase tracking-wider shadow-md"
-        style={{ backgroundColor: "#1a3a2a", color: "#e8cf9e" }}
-      >
-        <Star className="h-3.5 w-3.5 fill-current" />
-        Best Seller
-      </div>
-    </div>
-  )}
+  {/* Product tag — flat label, top-right (lib/product-tags.ts) */}
+  <ProductTagLabel
+    tag={resolveProductTag(product)}
+    size="page"
+    className="absolute right-4 top-4 z-10 max-w-[calc(100%-8rem)]"
+  />
 
   {allImages.length > 0 ? (
     // Swipeable track (native scroll-snap). The badges, zoom overlay and arrows are
@@ -673,7 +713,7 @@ const currentImage =
             alt={product.name}
             fill
             sizes="(max-width: 1024px) 100vw, (max-width: 1280px) 50vw, 640px"
-            className="object-contain p-8"
+            className="object-contain"
             priority={idx === 0} // first slide eager; the rest lazy-load (next/image default)
           />
         </div>
@@ -743,10 +783,10 @@ const currentImage =
               </div>
             )}
 
-            {/* Amazon + Wishlist — relocated here for mobile only (judgment call on placement, see chat).
-                Desktop keeps its own copies of these in the info column, untouched. */}
-            <div className="sm:hidden flex gap-2">
-              {product.amazonUrl && (
+            {/* Amazon — mobile only; desktop keeps its own copy in the info column.
+                The wishlist heart moved beside the product name. */}
+            {product.amazonUrl && (
+              <div className="sm:hidden flex gap-2">
                 <a
                   href={buildAmazonLink(product.amazonUrl)}
                   target="_blank"
@@ -761,14 +801,8 @@ const currentImage =
                   <Image src="https://upload.wikimedia.org/wikipedia/commons/a/a9/Amazon_logo.svg" alt="" width={56} height={17} className="object-contain" />
                   Buy on Amazon
                 </a>
-              )}
-              <WishlistButton
-                productId={product._id}
-                productName={product.name}
-                productPrice={displayPrice}
-                className="flex items-center justify-center h-11 w-11 flex-shrink-0 rounded-xl border-2 border-[#dde8de] bg-white"
-              />
-            </div>
+              </div>
+            )}
 
             {/* Product Description card (visible on desktop below images) */}
             <div
@@ -814,9 +848,20 @@ const currentImage =
                   {product.company.name}
                 </p>
               )} */}
-              <h2 className="text-xl md:text-2xl lg:text-3xl font-bold leading-tight" style={{ color: "#1e3a28" }}>
-                {product.name}
-              </h2>
+              <div className="flex items-start gap-2">
+                <h2 className="min-w-0 flex-1 text-xl md:text-2xl lg:text-3xl font-bold leading-tight" style={{ color: "#1e3a28" }}>
+                  {product.name}
+                </h2>
+                {/* Wishlist heart beside the name — mobile only; from 640px up the
+                    full-width wishlist button sits with the Add to Cart buttons.
+                    44px tap area; the negative margin centres it on the first line. */}
+                <WishlistButton
+                  productId={product._id}
+                  productName={product.name}
+                  productPrice={displayPrice}
+                  className="sm:hidden -mt-2.5 -mr-2 flex h-11 w-11 flex-shrink-0 items-center justify-center"
+                />
+              </div>
               <ProductDescription description={product.description} className="mt-2" />
             </div>
 
@@ -942,9 +987,11 @@ const currentImage =
   </p>
 </div>
                 <div className="flex flex-wrap gap-2.5">
-                  {product.sizes?.map((size, idx) => {
-                    const isSel = selectedSize?.size === size.size && selectedSize?.unit === size.unit
-                    const oos = size.stock <= 0
+                  {singleSizes.map(({ size, index: idx }) => {
+                    const isSel = idx === selectedBaseIndex
+                    // A sold-out single stays selectable while one of its packs is in stock
+                    const packInStock = size.stock <= 0 ? firstBuyablePack(idx) : undefined
+                    const oos = size.stock <= 0 && !packInStock
                    const displaySize = size.size.includes(size.unit)
   ? size.size
   : `${size.size}${size.unit}`;
@@ -952,7 +999,7 @@ const currentImage =
                     return (
                       <button
                         key={idx}
-                        onClick={() => !oos && setSelectedSize(size)}
+                        onClick={() => !oos && setSelectedSize(packInStock ? packInStock.size : size)}
                         disabled={oos}
                         className="px-4 sm:px-5 py-2.5 rounded-xl text-sm font-medium border-2 transition-all duration-150"
                         style={{
@@ -976,6 +1023,15 @@ const currentImage =
                     )
                   })}
                 </div>
+                {/* Packs of the selected size — only when it has any to show */}
+                {packOptions.length > 1 && (
+                  <PackCards
+                    className="mt-3"
+                    options={packOptions}
+                    selectedIndex={selectedIndex}
+                    onSelect={(option) => setSelectedSize(option.size)}
+                  />
+                )}
               </div>
             )}
 
@@ -1373,6 +1429,9 @@ const currentImage =
         sizes={p.sizes}
         flashSale={p.flashSale}
         isBestSeller={p.isBestSeller}
+        productTag={p.productTag}
+        productTagText={p.productTagText}
+        productTagStyle={p.productTagStyle}
       />
       ))}
     </div>

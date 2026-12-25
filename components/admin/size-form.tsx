@@ -16,6 +16,16 @@ export interface Size {
   length?: number
   breadth?: number
   height?: number
+  // Set by the server once saved; saved sizes are hidden, never removed
+  _id?: string
+  hidden?: boolean
+  // Packs only (lib/product-packs.ts)
+  packOf?: number
+  packBaseIndex?: number
+  packPricing?: "percent" | "price"
+  packPercentOff?: number
+  packLabel?: string
+  packOffer?: string
 }
 
 export const emptySize = (): Size => ({

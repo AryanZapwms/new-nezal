@@ -28,6 +28,9 @@ interface Product {
   concerns?: string[]
   keyIngredients?: KeyIngredient[]
   isBestSeller?: boolean
+  productTag?: string
+  productTagText?: string
+  productTagStyle?: string
   sizes?: { size: string; unit: string; quantity: number; price: number; discountPrice?: number; stock: number }[]
   stock?: number
   company: { name: string; slug: string }
@@ -267,6 +270,9 @@ export default function IngredientPage() {
                 sizes={product.sizes as any}
                 stock={product.stock}
                 isBestSeller={product.isBestSeller}
+                productTag={product.productTag}
+                productTagText={product.productTagText}
+                productTagStyle={product.productTagStyle}
               />
             ))}
           </div>

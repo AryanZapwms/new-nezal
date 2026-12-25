@@ -55,6 +55,9 @@ interface Product {
   skinTypes?: string[];
   category?: { slug: string };
   isBestSeller?: boolean;
+  productTag?: string;
+  productTagText?: string;
+  productTagStyle?: string;
   flashSale?: {
     saleId: string;
     saleName: string;
@@ -445,6 +448,9 @@ function ShopContent({ initialSearch = "", initialListing, initialCompanies }: S
                         sizes={product.sizes}
                         stock={product.stock}
                         isBestSeller={product.isBestSeller}
+                        productTag={product.productTag}
+                        productTagText={product.productTagText}
+                        productTagStyle={product.productTagStyle}
                       />
                       </motion.div>
                     ))}

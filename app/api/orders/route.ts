@@ -16,6 +16,7 @@ import { sendOrderConfirmationWhatsApp } from "@/lib/whatsapp-order";
 import { CART_TOKEN_COOKIE, getOrCreateActiveCart, markCartConverted, setCartTokenCookie, type CartIdentity } from "@/lib/cart-server";
 import { getActiveFlashSaleMap } from "@/lib/flashSale";
 import { resolveCurrentPrice } from "@/lib/pricing";
+import { isHiddenSize } from "@/lib/product-packs";
 import { validateCouponServerSide, redeemCoupon } from "@/lib/coupon-server";
 import { CUSTOMER_ORDER_PROJECTION, ownedOrdersFilter } from "@/lib/order-access";
 
@@ -104,7 +105,7 @@ export async function POST(request: NextRequest) {
         (item.selectedSize.sku ? s.sku === item.selectedSize.sku : true)
     );
 
-    if (!matchedSize) {
+    if (!matchedSize || isHiddenSize(matchedSize)) {
       return NextResponse.json(
         { error: `Selected size "${item.selectedSize.size}" is no longer available for ${product.name}` },
         { status: 400 }

@@ -139,7 +139,7 @@ export async function listProducts({
     const candidates = await Product.find(query)
       .populate("company", "name slug")
       .populate("category", "name slug")
-      .select("name slug price discountPrice salePercentage image images stock sizes company category isActive createdAt isBestSeller rating reviewCount")
+      .select("name slug price discountPrice salePercentage image images stock sizes company category isActive createdAt isBestSeller productTag productTagText productTagStyle rating reviewCount")
       .sort({ createdAt: -1 })
       .lean()
 
@@ -170,7 +170,7 @@ export async function listProducts({
       Product.find(query)
         .populate("company", "name slug")
         .populate("category", "name slug")
-        .select("name slug price discountPrice salePercentage image images stock sizes company category isActive createdAt isBestSeller rating reviewCount")
+        .select("name slug price discountPrice salePercentage image images stock sizes company category isActive createdAt isBestSeller productTag productTagText productTagStyle rating reviewCount")
         .skip(skip)
         .limit(limit)
         .sort(getSortStage(sort))

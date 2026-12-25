@@ -71,7 +71,7 @@ async function getHomeData() {
   })
     .populate({
       path:     "products",
-      select:   "name slug price discountPrice image images company stock",
+      select:   "name slug price discountPrice image images company stock productTag productTagText productTagStyle",
       populate: { path: "company", select: "name slug" },
     })
     .lean(),

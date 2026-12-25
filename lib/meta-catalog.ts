@@ -18,6 +18,7 @@ import { Product } from "@/lib/models/product"
 import { BRAND } from "@/lib/config"
 import { getActiveFlashSaleMap, type FlashSaleInfo } from "@/lib/flashSale"
 import { resolveCurrentPrice } from "@/lib/pricing"
+import { shopperSizes } from "@/lib/product-packs"
 import { productPath } from "@/lib/seo"
 import { absoluteUrl, cleanDescription, cleanTitle, collapseWhitespace } from "@/lib/catalog-format"
 
@@ -106,7 +107,7 @@ export function buildMetaFeedRow(
   // The page opens on the first in-stock size. With none in stock it selects
   // no size and shows the product's own price.
   const sizes = product.sizes ?? []
-  const defaultSize = sizes.find((size) => (size.stock ?? 0) > 0) ?? null
+  const defaultSize = shopperSizes(sizes).find((size) => (size.stock ?? 0) > 0) ?? null
   const inStock = sizes.length > 0 ? defaultSize !== null : (product.stock ?? 0) > 0
 
   const { price, discountPrice } = resolveCurrentPrice(product, flashSaleMap, defaultSize)

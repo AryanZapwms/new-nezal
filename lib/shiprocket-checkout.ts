@@ -21,6 +21,7 @@ import { computeVariantId } from "@/lib/shiprocket-mapper";
 import { computeHmac } from "@/lib/shiprocket-hmac";
 import { getActiveFlashSaleMap } from "@/lib/flashSale";
 import { resolveCurrentPrice } from "@/lib/pricing";
+import { isHiddenSize } from "@/lib/product-packs";
 
 const CHECKOUT_URL = "https://checkout-api.shiprocket.com/api/v1/access-token/checkout";
 
@@ -122,7 +123,8 @@ export async function initiateShiprocketCheckout(
       const { size, sku } = cartItem.selectedSize;
       const sizes: any[] = (product as any).sizes || [];
       const idx = sizes.findIndex((s) => s.size === size && (sku ? s.sku === sku : true));
-      if (idx === -1) {
+      // A hidden size or pack can't be bought, even from an old cart
+      if (idx === -1 || isHiddenSize(sizes[idx])) {
         throw new ShiprocketCheckoutValidationError(
           `Size "${size}" not found on product ${cartItem.productId}`
         );

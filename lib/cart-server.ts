@@ -14,6 +14,7 @@ import { Cart } from "@/lib/models/cart"
 import { User } from "@/lib/models/user"
 import { getActiveFlashSaleMap, type FlashSaleInfo } from "@/lib/flashSale"
 import { resolveCurrentPrice } from "@/lib/pricing"
+import { isPackSize } from "@/lib/product-packs"
 
 export const CART_TOKEN_COOKIE = "nezal-cart-token"
 const CART_TOKEN_MAX_AGE_SECONDS = 180 * 24 * 60 * 60 // ~180 days
@@ -287,7 +288,15 @@ function shapeLeanCartItems(items: any[], flashSaleMap: Map<string, FlashSaleInf
     .filter((item) => !!item.product)
     .map((item) => {
       const product = item.product
-      const resolved = resolveCurrentPrice(product, flashSaleMap, item.selectedSize ?? null)
+      // A pack is priced from the product's own saved pack (the stored
+      // selectedSize doesn't carry packOf), so it keeps its price in a flash sale.
+      const selected = item.selectedSize
+      const livePack = selected?.size
+        ? product.sizes?.find(
+            (s: any) => isPackSize(s) && s.size === selected.size && (selected.sku ? s.sku === selected.sku : true)
+          )
+        : null
+      const resolved = resolveCurrentPrice(product, flashSaleMap, livePack ?? item.selectedSize ?? null)
 
       return {
         productId: product._id.toString(),
@@ -306,7 +315,7 @@ function shapeLeanCartItems(items: any[], flashSaleMap: Map<string, FlashSaleInf
 // `salePercentage` is required (not just price/discountPrice) so
 // lib/pricing.ts's resolveCurrentPrice can apply an active direct/collection
 // sale to a size's own price — matching the storefront's percentOff logic.
-const CART_ITEM_PRODUCT_POPULATE = { path: "items.product", select: "name image price discountPrice salePercentage" }
+const CART_ITEM_PRODUCT_POPULATE = { path: "items.product", select: "name image price discountPrice salePercentage sizes" }
 
 export interface SerializedCart {
   items: ReturnType<typeof shapeLeanCartItems>

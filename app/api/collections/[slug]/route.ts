@@ -44,6 +44,9 @@ export async function GET(
   stock: 1,
   company: 1,
   isBestSeller: 1,
+  productTag: 1,
+  productTagText: 1,
+  productTagStyle: 1,
 }
     )
       .populate("company", "name slug")
