@@ -8,6 +8,7 @@ import Image from "next/image"
 import { Button } from "@/components/ui/button"
 import { CheckCircle2, Package, Truck, Mail, ArrowRight, Copy, Check } from "lucide-react"
 import { useCartStore } from "@/lib/store/cart-store"
+import { useBuyNowStore } from "@/lib/store/buy-now-store"
 import { useCheckoutStore } from "@/lib/store/checkout-store"
 
 declare global {
@@ -43,9 +44,15 @@ export default function OrderSuccessPage() {
   const { clearCart } = useCartStore()
   const { clearPendingOrder } = useCheckoutStore()
 
-  // Landing on this page at all means the order succeeded — clear unconditionally.
+  // Landing on this page at all means the order succeeded — clear the cart,
+  // unless this is this tab's Shop Now order (lib/store/buy-now-store.ts):
+  // Shop Now buys one item and leaves the saved cart alone. The order id is
+  // kept (only the item is dropped), so this decides the same way however
+  // often it runs (React runs it twice in development).
   useEffect(() => {
-    clearCart()
+    const buyNow = useBuyNowStore.getState()
+    if (buyNow.orderId && buyNow.orderId === orderId) useBuyNowStore.setState({ items: [] })
+    else clearCart()
     clearPendingOrder()
   }, [])
 

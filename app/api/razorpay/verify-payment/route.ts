@@ -29,7 +29,7 @@ const razorpay = new Razorpay({
 
 export async function POST(request: NextRequest) {
   try {
-    const { razorpayOrderId, razorpayPaymentId, razorpaySignature, items, shippingAddress, totalAmount, shippingAmount, couponCode } = await request.json()
+    const { razorpayOrderId, razorpayPaymentId, razorpaySignature, items, shippingAddress, totalAmount, shippingAmount, couponCode, buyNow } = await request.json()
 
     const body = razorpayOrderId + "|" + razorpayPaymentId
     const expectedSignature = crypto.createHmac("sha256", process.env.RAZORPAY_KEY_SECRET!).update(body).digest("hex")
@@ -178,7 +178,11 @@ const finalOrderTotal = couponDiscrepancy ? razorpayOrder.amount / 100 : realTot
     const cartIdentity: CartIdentity = user
       ? { kind: "user", userId: user._id.toString() }
       : { kind: "guest", guestToken: request.cookies.get(CART_TOKEN_COOKIE)?.value || null }
-    const { cart: orderCart, newGuestToken } = await getOrCreateActiveCart(cartIdentity)
+    // A Shop Now order (buyNow) buys one item, not the saved cart: it isn't
+    // linked to the cart, so nothing converts the cart for it.
+    const linkedCart = buyNow === true ? null : await getOrCreateActiveCart(cartIdentity)
+    const orderCart = linkedCart?.cart
+    const newGuestToken = linkedCart?.newGuestToken
 
     // Find a pending order to update — match by user OR guest email
     existingOrder = await Order.findOne(
@@ -209,7 +213,7 @@ const finalOrderTotal = couponDiscrepancy ? razorpayOrder.amount / 100 : realTot
       shippingAmount: shippingAmount ?? existingOrder.shippingAmount ?? 0,   // ← add this
       paymentStatus: "completed",
       orderStatus: "processing",
-      cartId: existingOrder.cartId ?? orderCart._id,
+      cartId: existingOrder.cartId ?? orderCart?._id,
     },
     { returnDocument: "after" }
   )
@@ -234,7 +238,7 @@ const finalOrderTotal = couponDiscrepancy ? razorpayOrder.amount / 100 : realTot
     orderStatus: "processing",
     razorpayOrderId,
     razorpayPaymentId,
-    cartId: orderCart._id,
+    cartId: orderCart?._id,
   })
 }
 
@@ -256,7 +260,7 @@ const finalOrderTotal = couponDiscrepancy ? razorpayOrder.amount / 100 : realTot
 
     // Signature already verified above and payment status is "completed" —
     // this is a confirmed purchase, so convert now.
-    await markCartConverted(orderCart._id, order._id)
+    await markCartConverted(orderCart?._id, order._id)
 
     if (user) await syncUserContactFromOrder(user._id, mappedAddress);
 

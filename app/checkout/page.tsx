@@ -5,6 +5,7 @@ import { useEffect, useState, Suspense } from "react"
 import { useRouter, useSearchParams } from "next/navigation"
 import { useSession } from "next-auth/react"
 import { useCartStore } from "@/lib/store/cart-store"
+import { useBuyNowStore } from "@/lib/store/buy-now-store"
 import { CheckoutForm } from "@/components/checkout-form"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { trackInitiateCheckout, trackAddPaymentInfo } from "@/lib/facebook-pixel"
@@ -105,7 +106,26 @@ export default function CheckoutPage() {
 function CheckoutPageInner() {
   const router = useRouter()
   const { data: session, status } = useSession()
-  const { items, getTotalPrice, clearCart } = useCartStore()
+  const cart = useCartStore()
+  const buyNow = useBuyNowStore()
+  // "buy-now": only Shop Now's item (/checkout?buy-now=1, lib/store/buy-now-store.ts),
+  // and the saved cart is never changed. "cart": the saved cart, as always.
+  // Read from the URL after mount; the page shows its skeletons until then.
+  const [mode, setMode] = useState<"cart" | "buy-now" | null>(null)
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search)
+    // A Shop Now order back from a failed CCAvenue payment (/checkout?error=...):
+    // its order was created but the item is still here (not yet ordered)
+    const kept = useBuyNowStore.getState()
+    const shopNowPaymentFailed = !!params.get("error") && !!kept.orderId && kept.items.length > 0
+    setMode(params.get("buy-now") === "1" || shopNowPaymentFailed ? "buy-now" : "cart")
+  }, [])
+  const isBuyNow = mode === "buy-now"
+  const items = isBuyNow ? buyNow.items : cart.items
+  const getTotalPrice = () => items.reduce((total, item) => total + (item.discountPrice || item.price) * item.quantity, 0)
+  // Once the order exists: the cart is cleared as before, but a Shop Now order
+  // leaves it alone and is remembered so /order-success does too.
+  const finishOrder = (orderId: string) => (isBuyNow ? buyNow.setOrderId(orderId) : cart.clearCart())
   const [isLoading, setIsLoading] = useState(false)
   const [orderId, setOrderId] = useState("")
   const [paymentSettings, setPaymentSettings] = useState<PaymentSettings | null>(null)
@@ -131,7 +151,7 @@ function CheckoutPageInner() {
   } | null>(null)
   const cartHydrated = useCartHydrated()
   // Live prices + GST from the database; changed lines get a "price updated" note
-  const { gstMap, priceChanges } = useLiveCartPrices()
+  const { gstMap, priceChanges } = useLiveCartPrices(isBuyNow ? useBuyNowStore : useCartStore)
 
   const [shippingBreakdown, setShippingBreakdown] = useState<any>(null)
   const [shippingCodCharge, setShippingCodCharge] = useState<number>(0)
@@ -151,7 +171,9 @@ function CheckoutPageInner() {
 
   const { pendingOrder, setPendingOrder, clearPendingOrder } = useCheckoutStore()
 
+  // Once, as soon as it's known whether this is the cart or a Shop Now item
   useEffect(() => {
+    if (!mode) return
     if (items.length > 0) {
       trackInitiateCheckout(
         getTotalPrice(),
@@ -162,7 +184,7 @@ function CheckoutPageInner() {
         }))
       )
     }
-  }, [])
+  }, [mode])
 
   useEffect(() => {
   if (!pendingOrder) return
@@ -375,6 +397,9 @@ const amountLeftForFreeShipping =
     }
     setIsLoading(true)
     setCheckoutError(null)
+    // A cart checkout from this tab: forget any earlier Shop Now here, so a
+    // failed payment brings back the cart, not that item
+    if (!isBuyNow) buyNow.clear()
      trackAddPaymentInfo(finalTotal, items.map((item) => item.productId))
     try {
 
@@ -397,13 +422,15 @@ const amountLeftForFreeShipping =
   couponCode: couponCode || undefined,
   paymentMethod: "cod",
   paymentStatus: "pending",
+  // Shop Now: the order isn't linked to (or converting) the saved cart
+  buyNow: isBuyNow || undefined,
 }),
   })
 
         const orderData = await orderResponse.json()
         if (!orderResponse.ok) throw new Error(orderData.error)
 
-        clearCart()
+        finishOrder(orderData.orderId)
         setIsLoading(false)
         router.push(`/order-success/${orderData.orderId}`)
         return
@@ -426,6 +453,7 @@ const amountLeftForFreeShipping =
             couponCode: couponCode || undefined,
             paymentMethod: "ccavenue",
             paymentStatus: "pending",
+            buyNow: isBuyNow || undefined,
           }),
         })
 
@@ -433,6 +461,9 @@ const amountLeftForFreeShipping =
         if (!orderResponse.ok) throw new Error(orderData.error || "Failed to create order")
 
           setPendingOrder({ orderId: orderData.orderId, createdAt: Date.now() })
+          // Before leaving for CCAvenue, so /order-success (or a failed
+          // payment back on /checkout) knows this was the Shop Now order
+          if (isBuyNow) buyNow.setOrderId(orderData.orderId)
 
         const initiateResponse = await fetch("/api/ccavenue/initiate", {
           method: "POST",
@@ -512,12 +543,13 @@ const amountLeftForFreeShipping =
                   totalAmount: finalTotal,
                   shippingAmount: shippingCharge,
                   couponCode: couponCode || undefined,
+                  buyNow: isBuyNow || undefined,
                 }),
               })
 
               const verifyData = await verifyResponse.json()
               if (verifyResponse.ok && verifyData.orderId) {
-                clearCart()
+                finishOrder(verifyData.orderId)
                 setIsLoading(false)
                 router.push(`/order-success/${verifyData.orderId}`)
               } else {
@@ -602,7 +634,10 @@ const amountLeftForFreeShipping =
   // The page shell renders straight away. The form waits for the session and
   // checkout data (it reads its initial values and payment methods once, on
   // mount); the order summary waits for the saved cart to be read.
-  const formReady = cartHydrated && status !== "loading" && !loading
+  const formReady = cartHydrated && mode !== null && status !== "loading" && !loading
+  // /checkout?buy-now=1 with no Shop Now item kept in this tab (e.g. opened
+  // in a new tab, or already ordered): say so instead of showing the cart
+  const buyNowMissing = isBuyNow && items.length === 0
 
   const availablePaymentMethods = getAvailablePaymentMethods()
 
@@ -622,6 +657,35 @@ const amountLeftForFreeShipping =
           </div>
         )}
 
+        {buyNowMissing ? (
+          <div
+            role="status"
+            data-buy-now-missing
+            className="max-w-xl rounded-2xl border border-[#2d8116] bg-white p-6 text-[#222421]"
+          >
+            <p className="text-lg font-semibold text-[#024a21]">There's no Shop Now item to check out here</p>
+            <p className="mt-2 text-sm">
+              It may already be ordered, or this page was opened in a new tab. Go back to the product and tap
+              Shop Now again, or check out your cart.
+            </p>
+            <div className="mt-5 flex flex-wrap gap-3">
+              <button
+                type="button"
+                onClick={() => router.push("/shop")}
+                className="h-10 rounded-xl px-4 text-sm font-semibold text-white bg-[#09813b]"
+              >
+                Continue shopping
+              </button>
+              <button
+                type="button"
+                onClick={() => router.push("/cart")}
+                className="h-10 rounded-xl border border-[#2d8116] px-4 text-sm font-semibold text-[#2d8116]"
+              >
+                Go to cart
+              </button>
+            </div>
+          </div>
+        ) : (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 lg:gap-8">
           {/* Checkout Form – 2/3 */}
           <div className="lg:col-span-2">
@@ -650,7 +714,7 @@ const amountLeftForFreeShipping =
 
          {/* Order Summary – 1/3 */}
 <div className="lg:col-span-1">
-  {!cartHydrated ? <SummarySkeleton /> : (
+  {!cartHydrated || !mode ? <SummarySkeleton /> : (
   <Card className="sticky top-20 border border-[#2d8116] rounded-2xl shadow-sm bg-white overflow-hidden">
     <CardHeader className="pb-4 flex-row items-center gap-3">
       <div className="w-8 h-8 rounded-lg bg-[#2d8116]/10 flex items-center justify-center text-[#2d8116] flex-shrink-0">
@@ -905,6 +969,7 @@ const amountLeftForFreeShipping =
 </div>
 
         </div>
+        )}
       </div>
 
       {isLoading && <FullPageLoader message="Redirecting to payment..." />}

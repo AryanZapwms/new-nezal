@@ -10,7 +10,8 @@ import { FormEvent, MouseEvent, useCallback, useEffect, useRef, useState, useMem
 import Image from "next/image"
 import { useSession } from "next-auth/react"
 import { Star, ShoppingCart, Zap, Heart, Truck, RotateCcw, Leaf, Tag, ChevronLeft, ChevronRight, BadgeCheck, Clock, Package, Loader2 } from "lucide-react"
-import { useCartStore } from "@/lib/store/cart-store"
+import { useCartStore, trackAddToCartEvents, type CartItem } from "@/lib/store/cart-store"
+import { useBuyNowStore } from "@/lib/store/buy-now-store"
 import ProductCard from "@/components/product-card"
 import FAQ from "@/components/FAQ"
 import { fetchWithCache } from "@/lib/cacheClient"
@@ -322,6 +323,7 @@ const ProductDetailClient = memo(function ProductDetailClient({ product, initial
   const { toast } = useToast()
   const addItem = useCartStore((state) => state.addItem)
   const getTotalItems = useCartStore((state) => state.getTotalItems)
+  const setBuyNowItem = useBuyNowStore((state) => state.setItem)
   const router = useRouter()
   // startingCheckout and checkoutScriptLoading drive the Shop Now / Buy Now button spinners
   const { initiateCheckout, starting: startingCheckout, scriptLoading: checkoutScriptLoading } = useShiprocketCheckout()
@@ -525,28 +527,31 @@ const ProductDetailClient = memo(function ProductDetailClient({ product, initial
     return
   }
 
-  // Already starting checkout: don't add the item to the cart a second time
+  // Already starting checkout: don't start (or count) it a second time
   if (isOutOfStock || startingCheckout) return
 
-addItem({
-  productId: product._id,
-  name: product.name,
-  price: currentPrice,
-  discountPrice: currentDiscountPrice,
-  image: product.image,
-  quantity,
-  company: product.company || { name: "Unknown", slug: "unknown" },
-  selectedSize: selectedSize
-    ? { ...selectedSize, discountPrice: currentDiscountPrice }
-    : undefined,
-  flashSale: selectedIsPack ? undefined : product.flashSale,
-}, getEngageDetails(product))
-
-// Shiprocket checkout needs the FULL current cart (same as /checkout
-// itself reads via useCartStore) — getState() for a synchronous read
-// right after addItem(), since the subscribed `items` elsewhere on this
-// page won't reflect this addItem() call until the next render.
-initiateCheckout(event, useCartStore.getState().items, "/checkout")
+  // Shop Now buys ONLY this size or pack and quantity. The saved cart is
+  // never changed: the item is kept for this tab (lib/store/buy-now-store.ts),
+  // replacing any earlier Shop Now choice, in case checkout falls back to our
+  // own /checkout?buy-now=1. Shiprocket returns to /checkout/success/buy-now,
+  // which leaves the saved cart alone too.
+  const buyNowItem: CartItem = {
+    productId: product._id,
+    name: product.name,
+    price: currentPrice,
+    discountPrice: currentDiscountPrice,
+    image: product.image,
+    quantity,
+    company: product.company || { name: "Unknown", slug: "unknown" },
+    selectedSize: selectedSize
+      ? { ...selectedSize, discountPrice: currentDiscountPrice }
+      : undefined,
+    flashSale: selectedIsPack ? undefined : product.flashSale,
+  }
+  setBuyNowItem(buyNowItem)
+  // The same AddToCart events as before, once per click
+  trackAddToCartEvents(buyNowItem, getEngageDetails(product))
+  initiateCheckout(event, [buyNowItem], "/checkout?buy-now=1", "/checkout/success/buy-now")
 }
 
   const handleSubmitReview = async (event: FormEvent<HTMLFormElement>) => {

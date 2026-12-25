@@ -11,23 +11,33 @@
 // GST rate, which the cart and checkout summaries read from the same request.
 
 import { useEffect, useState } from "react"
-import { useCartStore } from "@/lib/store/cart-store"
+import { useCartStore, type CartItem } from "@/lib/store/cart-store"
 import { cartItemKey, payablePrice, repriceCartItems, type PriceChange } from "@/lib/cart-live-prices"
 
 export { cartItemKey, type PriceChange }
 
-export function useLiveCartPrices() {
+// Any store holding `items` like the cart: the cart itself, or the Shop Now
+// item (lib/store/buy-now-store.ts) on /checkout?buy-now=1
+type ItemsState = { items: CartItem[] }
+type ItemsStore = {
+  <U>(selector: (state: ItemsState) => U): U
+  getState: () => ItemsState
+  setState: (partial: ItemsState) => void
+}
+
+export function useLiveCartPrices(store: ItemsStore = useCartStore) {
+  const useItemsStore = store
   // Re-check whenever the set of items or any displayed price changes — that
   // includes the cart being replaced after mount (e.g. the login cart merge).
   // After an update this runs once more, finds nothing to change, and stops.
-  const priceKey = useCartStore((state) =>
+  const priceKey = useItemsStore((state) =>
     state.items.map((item) => `${cartItemKey(item)}:${payablePrice(item)}`).sort().join("|")
   )
   const [gstMap, setGstMap] = useState<Record<string, number>>({})
   const [priceChanges, setPriceChanges] = useState<Record<string, PriceChange>>({})
 
   useEffect(() => {
-    const ids = Array.from(new Set(useCartStore.getState().items.map((item) => item.productId)))
+    const ids = Array.from(new Set(useItemsStore.getState().items.map((item) => item.productId)))
     if (ids.length === 0) {
       setGstMap({})
       return
@@ -45,16 +55,16 @@ export function useLiveCartPrices() {
         })
         setGstMap(gst)
 
-        const { items, changes } = repriceCartItems(useCartStore.getState().items, products)
+        const { items, changes } = repriceCartItems(useItemsStore.getState().items, products)
         if (Object.keys(changes).length > 0) {
-          useCartStore.setState({ items })
+          useItemsStore.setState({ items })
           setPriceChanges((prev) => ({ ...prev, ...changes }))
         }
       })
       .catch(() => {})
 
     return () => controller.abort()
-  }, [priceKey])
+  }, [priceKey, useItemsStore])
 
   return { gstMap, priceChanges }
 }
