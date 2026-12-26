@@ -31,6 +31,7 @@ import {
   arrayMove,
 } from "@dnd-kit/sortable"
 import { CSS } from "@dnd-kit/utilities"
+import { stockSummary, type StockSize } from "@/lib/product-stock"
 
 interface Product {
   _id: string
@@ -39,6 +40,7 @@ interface Product {
   discountPrice?: number
   image: string
   stock: number
+  sizes?: StockSize[]
   isActive: boolean
   company: { name: string }
   category: { name: string }
@@ -69,6 +71,32 @@ function SortableRow({
       </td>
       {children}
     </tr>
+  )
+}
+
+// Total stock, then every size and pack (lib/product-stock.ts)
+function StockCell({ product }: { product: Product }) {
+  const stock = stockSummary(product)
+  return (
+    <div data-stock={product._id} className="min-w-[10rem]">
+      <div className={stock.outOfStock ? "font-semibold text-red-600" : "font-semibold text-gray-900"}>
+        {stock.total}
+        {stock.rows.length > 0 && <span className="font-normal text-gray-500"> total</span>}
+        {stock.outOfStock && <span className="block text-xs">Out of stock</span>}
+      </div>
+      {stock.rows.length > 0 && (
+        <ul className="mt-1.5 space-y-1 text-xs">
+          {stock.rows.map((row, i) => (
+            <li key={i} className={`flex flex-wrap items-center gap-x-1.5 gap-y-0.5 ${row.hidden ? "text-gray-500" : "text-gray-700"}`}>
+              <span>{row.label}:</span>
+              <span className={`font-semibold tabular-nums ${row.outOfStock && !row.hidden ? "text-red-600" : ""}`}>{row.stock}</span>
+              {row.hidden && <span className="rounded bg-gray-100 px-1.5 text-[11px] font-medium text-gray-600">Hidden, not in total</span>}
+              {row.outOfStock && <span className="rounded bg-red-50 px-1.5 text-[11px] font-medium text-red-600">Out of stock</span>}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
   )
 }
 
@@ -250,7 +278,7 @@ export default function ProductsPage() {
   if (status === "unauthenticated") return null
 
   const activeCount = products.filter((p) => p.isActive).length
-  const outOfStockCount = products.filter((p) => p.stock <= 0).length
+  const outOfStockCount = products.filter((p) => stockSummary(p).outOfStock).length
 
   return (
     <main className="min-h-screen bg-gray-50">
@@ -417,9 +445,7 @@ export default function ProductsPage() {
                             </td>
 
                             <td className="py-3.5 px-3 align-top text-sm">
-                              <span className={product.stock <= 0 ? "text-red-600 font-semibold" : "text-gray-600"}>
-                                {product.stock}
-                              </span>
+                              <StockCell product={product} />
                             </td>
 
                             <td className="py-3.5 px-6 align-top">

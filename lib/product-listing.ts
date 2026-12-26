@@ -86,7 +86,8 @@ export async function listProducts({
   await connectDB()
 
   const cacheKey = getCacheKey({ company, category, search, page, limit, exclude, sort, includeInactive: String(includeInactive) } as any)
-  const cachedResponse = getCachedResponse(cacheKey)
+  // Admin lists (includeInactive) are always read fresh: they show live stock
+  const cachedResponse = includeInactive ? null : getCachedResponse(cacheKey)
   if (cachedResponse) {
     return cachedResponse
   }
@@ -198,7 +199,7 @@ export async function listProducts({
   // the full 2-minute TTL is fine — worst case a sale's start/end is off
   // by up to CACHE_TTL. If that's too loose, drop the cache write when
   // flashSaleMap.size > 0, or shorten CACHE_TTL.
-  setCachedResponse(cacheKey, responseData)
+  if (!includeInactive) setCachedResponse(cacheKey, responseData)
 
   return responseData
 }
