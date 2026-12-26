@@ -1,6 +1,7 @@
 import { cancelShiprocketOrder } from "@/lib/shiprocket"
 import { refundCCAvenueOrder } from "@/lib/ccavenue"
 import { sendEmail } from "@/lib/email"
+import { releaseCancelledCod } from "@/lib/cod-tracking"
 import { getOrderCancelledEmail } from "@/lib/email-templates"
 import { isFastrrPlaceholderEmail } from "@/lib/fastrr-customers"
 
@@ -87,6 +88,7 @@ export async function finalizeOrderCancellation(order: any, opts: FinalizeOption
   if (opts.adminNote) order.cancellation.adminNote = opts.adminNote
 
   await order.save()
+  await releaseCancelledCod(order._id, `Order cancelled (${opts.reason})`)
 
   const email = order.guestEmail || order.shippingAddress?.email
   const name = order.guestName || order.shippingAddress?.name || "Customer"

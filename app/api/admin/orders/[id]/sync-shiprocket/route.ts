@@ -4,6 +4,7 @@ import { connectDB } from "@/lib/db"
 import { Order } from "@/lib/models/order"
 import { getShiprocketOrderStatus } from "@/lib/shiprocket"
 import { finalizeOrderCancellation } from "@/lib/orderCancellation"
+import { applyShipmentStatus, mapShipmentStatus } from "@/lib/shipment-status"
 
 const CANCELLED_STATUSES = ["CANCELLED", "CANCELED"]
 
@@ -55,6 +56,16 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   })
   return NextResponse.json({ success: true, synced: "cancellation", order })
 }
+
+  // Delivered or returned: saved here too, in case the webhook never told us
+  const status = mapShipmentStatus(remote.status)
+  if (status && status !== "cancelled") {
+    const moved = await applyShipmentStatus(order._id, status, "Shiprocket (Sync)")
+    if (moved) {
+      const updated = await Order.findById(order._id)
+      return NextResponse.json({ success: true, synced: status, currentStatus: remote.status, order: updated })
+    }
+  }
 
   return NextResponse.json({ success: true, synced: "no_change", currentStatus: remote.status, order })
 }

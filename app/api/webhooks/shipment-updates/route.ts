@@ -1,45 +1,56 @@
 import { NextRequest, NextResponse } from "next/server";
+import mongoose from "mongoose";
 import { connectDB } from "@/lib/db";
 import { Order } from "@/lib/models/order";
 import { finalizeOrderCancellation } from "@/lib/orderCancellation";
+import { applyShipmentStatus, mapShipmentStatus } from "@/lib/shipment-status";
 
 /**
  * Shiprocket sends webhook POST requests whenever a shipment status changes.
- * Docs: https://apidocs.shiprocket.in/#webhooks
+ * Docs: https://apidocs.shiprocket.in/guides/webhooks/
  *
  * Setup (do this in Shiprocket dashboard):
- *   Settings → API → Configure → Webhooks
+ *   Settings → API → Webhooks
  *   URL: https://yourdomain.com/api/webhooks/shipment-updates   ← must match this route's actual path
- *   Add a custom header matching SHIPROCKET_WEBHOOK_SECRET below.
- *   IMPORTANT: verify the exact header name Shiprocket sends on your account's
- *   webhook config screen — log req.headers once in test mode to confirm
- *   before relying on this in production.
+ *   Token: the value of SHIPROCKET_WEBHOOK_SECRET. Shiprocket sends it in the
+ *   x-api-key header (its default token type).
+ *   Shiprocket only saves the URL if a test POST gets a 2xx answer, so a
+ *   request with the right token but no known order still gets 200.
+ *
+ * Updates can arrive twice and out of order, and are never retried. The order
+ * of the steps is enforced in lib/shipment-status.ts.
  */
 
-const STATUS_MAP: Record<string, string> = {
-  "NEW": "processing",
-  "PICKUP SCHEDULED": "processing",
-  "PICKED UP": "shipped",
-  "IN TRANSIT": "shipped",
-  "OUT FOR DELIVERY": "out_for_delivery",
-  "DELIVERED": "delivered",
-  "RTO INITIATED": "rto_initiated",
-  "RTO DELIVERED": "rto_delivered",
-  "CANCELLED": "cancelled",
-  "CANCELED": "cancelled",
-};
+// The order we sent to Shiprocket with our _id as order_id, else the one with
+// Shiprocket's own id (sr_order_id), else the one with this AWB.
+async function findOrder(body: any) {
+  const orderId = String(body.order_id ?? "").trim();
+  if (mongoose.isObjectIdOrHexString(orderId)) {
+    const order = await Order.findById(orderId);
+    if (order) return order;
+  }
 
-const ORDER_STATUS_SYNC: Record<string, string> = {
-  shipped: "shipped",
-  out_for_delivery: "shipped",
-  delivered: "delivered",
-};
+  const shiprocketId = Number(body.sr_order_id);
+  if (Number.isInteger(shiprocketId) && shiprocketId > 0) {
+    const order = await Order.findOne({
+      $or: [
+        { shiprocketLogisticsOrderId: shiprocketId },
+        // On checkout orders this field is the checkout's id, a different id space
+        { shiprocketOrderId: shiprocketId, paymentMethod: { $ne: "shiprocket_checkout" } },
+      ],
+    });
+    if (order) return order;
+  }
+
+  const awb = String(body.awb ?? "").trim();
+  return awb ? await Order.findOne({ awbCode: awb }) : null;
+}
 
 export async function POST(req: NextRequest) {
   const incomingSecret =
     req.headers.get("x-api-key") ?? req.headers.get("x-webhook-secret");
 
-  if (incomingSecret !== process.env.SHIPROCKET_WEBHOOK_SECRET) {
+  if (!process.env.SHIPROCKET_WEBHOOK_SECRET || incomingSecret !== process.env.SHIPROCKET_WEBHOOK_SECRET) {
     console.warn("Shiprocket webhook: invalid or missing secret");
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
@@ -55,25 +66,29 @@ export async function POST(req: NextRequest) {
 
   await connectDB();
 
-  const orderId = body.order_id;
-  const awb = body.awb;
-  const rawStatus =
-    (body.current_status || body.shipment_status || "").toString().toUpperCase();
-
-  if (!orderId && !awb) {
-    return NextResponse.json({ error: "Missing order_id and awb in payload" }, { status: 400 });
-  }
-
-  const resolvedOrder = orderId
-    ? await Order.findById(orderId).catch(() => null) ?? await Order.findOne({ awbCode: awb })
-    : await Order.findOne({ awbCode: awb });
+  const awb = String(body?.awb ?? "").trim();
+  const resolvedOrder: any = await findOrder(body ?? {});
 
   if (!resolvedOrder) {
-    console.warn(`Shiprocket webhook: order not found (order_id=${orderId}, awb=${awb})`);
+    console.warn(`Shiprocket webhook: order not found (order_id=${body?.order_id}, sr_order_id=${body?.sr_order_id}, awb=${awb})`);
     return NextResponse.json({ received: true, matched: false });
   }
 
-  const mappedShippingStatus = STATUS_MAP[rawStatus] ?? null;
+  // A parcel on its way back from the customer: its "delivered" is to us, and
+  // its AWB isn't the order's
+  if (Number(body.is_return) === 1) {
+    return NextResponse.json({ received: true, matched: true, synced: "none" });
+  }
+
+  const mappedShippingStatus = mapShipmentStatus(body.current_status) ?? mapShipmentStatus(body.shipment_status);
+
+  // A cancellation arriving after the parcel was delivered or came back is late
+  const alreadyOver =
+    resolvedOrder.orderStatus === "delivered" ||
+    ["delivered", "rto_delivered"].includes(resolvedOrder.shippingStatus);
+  if (mappedShippingStatus === "cancelled" && alreadyOver) {
+    return NextResponse.json({ received: true, matched: true, synced: "none" });
+  }
 
   // ── Cancellation: route through the shared cancel/refund/email flow ──
   if (mappedShippingStatus === "cancelled" && resolvedOrder.orderStatus !== "cancelled") {
@@ -100,27 +115,21 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ received: true, matched: true, synced: "cancellation" })
   }
 
-  // ── Everything else: simple field sync, as before ──
-  const update: Record<string, any> = {};
-
-  if (mappedShippingStatus) {
-    update.shippingStatus = mappedShippingStatus;
-    const syncedOrderStatus = ORDER_STATUS_SYNC[mappedShippingStatus];
-    if (syncedOrderStatus) update.orderStatus = syncedOrderStatus;
-  }
-
+  // ── Everything else ──
   if (awb && !resolvedOrder.awbCode) {
-    update.awbCode = awb;
-    update.trackingUrl = `https://shiprocket.co/tracking/${awb}`;
+    await Order.updateOne(
+      { _id: resolvedOrder._id, awbCode: { $in: [null, ""] } },
+      { $set: { awbCode: awb, trackingUrl: `https://shiprocket.co/tracking/${awb}` } }
+    );
   }
 
   if (body.courier_name && !resolvedOrder.courierName) {
-    update.courierName = body.courier_name;
+    await Order.updateOne({ _id: resolvedOrder._id }, { $set: { courierName: body.courier_name } });
   }
 
-  if (Object.keys(update).length > 0) {
-    await Order.findByIdAndUpdate(resolvedOrder._id, update);
-    console.log(`Order ${resolvedOrder._id} updated:`, JSON.stringify(update));
+  if (mappedShippingStatus && mappedShippingStatus !== "cancelled") {
+    const moved = await applyShipmentStatus(resolvedOrder._id, mappedShippingStatus, "Shiprocket update");
+    console.log(`Order ${resolvedOrder._id} shipment status ${mappedShippingStatus}: ${moved ? "saved" : "no change"}`);
   }
 
   return NextResponse.json({ received: true, matched: true });

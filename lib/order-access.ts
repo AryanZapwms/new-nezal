@@ -23,8 +23,9 @@ type OrderOwner = { _id: mongoose.Types.ObjectId | string; email: string }
 
 // Internal order fields a customer must never receive: admin review notes
 // (they can hold addresses and the editing admin's email), the review flag,
-// and raw Shiprocket error responses. Admin routes still return them.
-export const CUSTOMER_HIDDEN_ORDER_FIELDS = ["reviewNotes", "needsReview", "shiprocketError"] as const
+// raw Shiprocket error responses, and the COD money record (admin emails and
+// bank references). Admin routes still return them.
+export const CUSTOMER_HIDDEN_ORDER_FIELDS = ["reviewNotes", "needsReview", "shiprocketError", "codTracking"] as const
 
 type CustomerHiddenOrderField = (typeof CUSTOMER_HIDDEN_ORDER_FIELDS)[number]
 

@@ -9,6 +9,8 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { Badge } from "@/components/ui/badge"
 import { Eye, MapPin, CreditCard, Package, Truck, ExternalLink, Search, ShoppingBag, RefreshCw, Ban, RotateCw, Trash2 } from "lucide-react"
 import { SHIPROCKET_ADDRESS_MAX } from "@/lib/shiprocket-address"
+import { COD_LABELS, COD_STATES, codStateOf, type CodState, type CodTracking } from "@/lib/cod-status"
+import { canReceiveCod, CodActionDialog, CodDetails, CodStatusCell, type CodAction } from "@/components/admin/cod-status"
 
 interface OrderItem {
   product?: {
@@ -75,6 +77,8 @@ interface Order {
   totalGstAmount?: number
   paymentStatus?: string
   paymentMethod?: string
+  shiprocketPaymentType?: string | null
+  codTracking?: CodTracking | null
   orderStatus?: string
   razorpayOrderId?: string
   razorpayPaymentId?: string
@@ -194,6 +198,13 @@ export default function AdminOrdersPage() {
   const [totalPages, setTotalPages] = useState(1)
   const [total, setTotal] = useState(0)
   const [stats, setStats] = useState({ totalOrders: 0, completed: 0, pending: 0, shipped: 0, feesCollected: 0 })
+  const [codTotals, setCodTotals] = useState<Partial<Record<CodState, { count: number; amount: number }>>>({})
+  const [codFilter, setCodFilter] = useState<CodState | "">("")
+  const [selectedIds, setSelectedIds] = useState<string[]>([])
+  const [codAction, setCodAction] = useState<{ action: CodAction; orders: Order[] } | null>(null)
+  const [codMessage, setCodMessage] = useState<string | null>(null)
+  // The newest list request, so a slower earlier one can't replace its result
+  const latestFetch = useRef(0)
 
   // Duplicate top scrollbar synced to the table's horizontal scroll, so
   // horizontal scrolling doesn't require scrolling past the whole table first.
@@ -328,17 +339,30 @@ const handleCancellationAction = async (orderId: string, action: "approve" | "re
     if (!session || (session.user as any)?.role !== "admin") return
     fetchOrders()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [session, page, searchQuery])
+  }, [session, page, searchQuery, codFilter])
+
+  // A selection only ever covers orders on screen
+  useEffect(() => {
+    setSelectedIds([])
+  }, [page, searchQuery, codFilter])
+
+  const chooseCodFilter = (state: CodState | "") => {
+    setCodFilter(state)
+    setPage(1)
+  }
 
   const fetchOrders = async () => {
+    const thisFetch = ++latestFetch.current
     try {
       const params = new URLSearchParams()
       params.set("page", String(page))
       params.set("limit", String(PAGE_SIZE))
       if (searchQuery) params.set("search", searchQuery)
+      if (codFilter) params.set("cod", codFilter)
       const res = await fetch(`/api/admin/orders?${params.toString()}`)
       if (!res.ok) throw new Error("Failed to fetch orders")
       const data = await res.json()
+      if (thisFetch !== latestFetch.current) return
       if (Array.isArray(data)) {
         // Backward-compat fallback — shouldn't happen against the current API.
         setOrders(data)
@@ -349,6 +373,9 @@ const handleCancellationAction = async (orderId: string, action: "approve" | "re
         setTotal(data.total ?? 0)
         setTotalPages(data.totalPages ?? 1)
         if (data.stats) setStats(data.stats)
+        if (data.stats?.cod) setCodTotals(data.stats.cod)
+        // The details dialog shows a copy of the order
+        setSelectedOrder((open) => (data.orders || []).find((o: Order) => o._id === open?._id) ?? open)
       }
     } catch (error) {
       console.error("Error fetching orders:", error)
@@ -489,6 +516,13 @@ const handleCancellationAction = async (orderId: string, action: "approve" | "re
     }
   }
 
+  // Prepaid and returned orders have no COD money to confirm
+  const canSelect = (order: Order) => canReceiveCod(order) || codStateOf(order) === "received"
+  const selectableIds = orders.filter(canSelect).map((order) => order._id)
+  const selectedOrders = orders.filter((order) => selectedIds.includes(order._id))
+  const receivable = selectedOrders.filter(canReceiveCod)
+  const undoable = selectedOrders.filter((order) => codStateOf(order) === "received")
+
   if (loading) {
     return (
       <main className="min-h-screen bg-gray-50 flex items-center justify-center">
@@ -549,12 +583,59 @@ const handleCancellationAction = async (orderId: string, action: "approve" | "re
           ))}
         </div>
 
+        {/* ── COD money ────────────────────────────────────── */}
+        <div>
+          <h2 className="text-sm font-semibold text-gray-900">
+            Cash on delivery <span className="font-normal text-gray-500">(all orders, choose one to filter)</span>
+          </h2>
+          <div className="mt-2 grid grid-cols-2 md:grid-cols-5 gap-3">
+            {COD_STATES.map((state) => (
+              <button
+                key={state}
+                type="button"
+                data-cod-total={state}
+                aria-pressed={codFilter === state}
+                onClick={() => chooseCodFilter(codFilter === state ? "" : state)}
+                className={`text-left bg-white rounded-2xl border p-4 transition-colors hover:border-emerald-600 ${
+                  codFilter === state ? "border-emerald-700 ring-1 ring-emerald-700" : "border-gray-200"
+                }`}
+              >
+                <p className="text-xs font-medium text-gray-500">{COD_LABELS[state]}</p>
+                <p className="mt-1 text-lg font-bold tabular-nums text-gray-900">
+                  ₹{(codTotals[state]?.amount ?? 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                </p>
+                <p className="text-xs text-gray-500">{codTotals[state]?.count ?? 0} orders</p>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {codMessage && (
+          <div role="status" className="flex items-start justify-between gap-3 rounded-xl border border-gray-200 bg-white px-4 py-3 text-sm text-gray-700">
+            <p>{codMessage}</p>
+            <button type="button" onClick={() => setCodMessage(null)} className="shrink-0 text-xs font-medium text-gray-500 hover:text-gray-900">
+              Close
+            </button>
+          </div>
+        )}
+
         {/* ── Table card ───────────────────────────────────── */}
         <div className="bg-white border border-gray-200 rounded-2xl shadow-sm overflow-hidden">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-6 py-4 border-b border-gray-100 bg-gray-50/60">
             <h2 className="font-semibold text-gray-900">
-              All orders ({total})
+              {codFilter ? `COD: ${COD_LABELS[codFilter]}` : "All orders"} ({total})
             </h2>
+            <select
+              aria-label="Filter by COD status"
+              value={codFilter}
+              onChange={(e) => chooseCodFilter(e.target.value as CodState | "")}
+              className="h-10 w-full sm:w-auto sm:ml-auto rounded-lg border border-gray-200 bg-white px-3 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+            >
+              <option value="">COD status: all orders</option>
+              {COD_STATES.map((state) => (
+                <option key={state} value={state}>{COD_LABELS[state]}</option>
+              ))}
+            </select>
             <div className="relative w-full sm:w-80">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
               <input
@@ -567,7 +648,26 @@ const handleCancellationAction = async (orderId: string, action: "approve" | "re
             </div>
           </div>
 
-          {total === 0 && !searchQuery ? (
+          {selectedOrders.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2 border-b border-gray-100 px-6 py-3 text-sm" data-cod-bulk>
+              <span className="font-medium text-gray-900">
+                {selectedOrders.length} selected, ₹{selectedOrders.reduce((sum, o) => sum + (o.totalAmount || 0), 0).toFixed(2)}
+              </span>
+              <Button size="sm" className="h-8 bg-emerald-700 hover:bg-emerald-800" disabled={!receivable.length} onClick={() => setCodAction({ action: "receive", orders: receivable })}>
+                Mark received ({receivable.length})
+              </Button>
+              <Button size="sm" variant="outline" className="h-8" disabled={!undoable.length} onClick={() => setCodAction({ action: "undo", orders: undoable })}>
+                Undo received ({undoable.length})
+              </Button>
+              <Button size="sm" variant="ghost" className="h-8" onClick={() => setSelectedIds([])}>Clear</Button>
+            </div>
+          )}
+
+          {total === 0 && codFilter ? (
+            <div className="py-16 text-center">
+              <p className="text-sm font-medium text-gray-700">No orders with COD status "{COD_LABELS[codFilter]}"{searchQuery && ` match "${searchQuery}"`}</p>
+            </div>
+          ) : total === 0 && !searchQuery ? (
             <div className="py-16 text-center">
               <div className="w-12 h-12 rounded-full bg-gray-100 flex items-center justify-center mx-auto mb-3">
                 <ShoppingBag className="w-5 h-5 text-gray-400" />
@@ -594,7 +694,19 @@ const handleCancellationAction = async (orderId: string, action: "approve" | "re
               <table ref={tableRef} className="w-full text-sm border-collapse">
                 <thead>
   <tr className="text-left text-xs font-semibold uppercase tracking-wide text-gray-400 border-b border-gray-100">
-    <th className="py-3 px-3 sticky text-center left-0 bg-gray-50/60 z-10 border">Actions</th>
+    <th className="py-3 px-3 sticky text-center left-0 bg-gray-50/60 z-10 border">
+      <div className="flex items-center justify-center gap-2">
+        <input
+          type="checkbox"
+          aria-label="Select all COD orders on this page"
+          className="h-4 w-4 accent-emerald-700"
+          disabled={!selectableIds.length}
+          checked={!!selectableIds.length && selectableIds.every((id) => selectedIds.includes(id))}
+          onChange={(e) => setSelectedIds(e.target.checked ? selectableIds : [])}
+        />
+        Actions
+      </div>
+    </th>
     <th className="py-3 px-6 border text-center">Order ID</th>
     <th className="py-3 px-3 border text-center">Customer</th>
     <th className="py-3 px-3 border text-center">Items</th>
@@ -604,6 +716,7 @@ const handleCancellationAction = async (orderId: string, action: "approve" | "re
     <th className="py-3 px-3 border text-center">GST</th>
     <th className="py-3 px-3 border text-center">Shipping</th>
     <th className="py-3 px-3 border text-center">COD Fee</th>
+    <th className="py-3 px-3 border text-center">COD Status</th>
     <th className="py-3 px-3 border text-center">Date</th>
     <th className="py-3 px-3 border text-center">Return/Cancel</th>
   </tr>
@@ -613,6 +726,14 @@ const handleCancellationAction = async (orderId: string, action: "approve" | "re
     <tr key={order._id} className="border-b border-gray-50 last:border-0 hover:bg-gray-50/60 transition-colors border">
       <td className="py-3.5 px-3 sticky left-0 bg-white hover:bg-gray-50/60 z-10 border-gray-300 border">
         <div className="flex items-center gap-1">
+          <input
+            type="checkbox"
+            aria-label={`Select order ${order.orderNumber || order._id}`}
+            className={`mr-1 h-4 w-4 shrink-0 accent-emerald-700 ${canSelect(order) ? "" : "invisible"}`}
+            disabled={!canSelect(order)}
+            checked={selectedIds.includes(order._id)}
+            onChange={(e) => setSelectedIds((ids) => (e.target.checked ? [...ids, order._id] : ids.filter((id) => id !== order._id)))}
+          />
           {order.shiprocketOrderId && order.cancellation?.status !== "completed" && (
             <Button
               variant="ghost"
@@ -744,6 +865,9 @@ const handleCancellationAction = async (orderId: string, action: "approve" | "re
         {order.paymentMethod === "cod" && (order.codCharge ?? 0) > 0
           ? `₹${(order.codCharge ?? 0).toFixed(2)}`
           : "—"}
+      </td>
+      <td className="py-3.5 px-3 border-gray-300 border">
+        <CodStatusCell order={order} onAction={(action) => setCodAction({ action, orders: [order] })} />
       </td>
       <td className="py-3.5 px-3 text-xs text-gray-400 border-gray-300 border">
         {order.createdAt ? new Date(order.createdAt).toLocaleDateString() : "—"}
@@ -1074,6 +1198,8 @@ const handleCancellationAction = async (orderId: string, action: "approve" | "re
                 </div>
               </div>
 
+              <CodDetails order={selectedOrder} onAction={(action) => setCodAction({ action, orders: [selectedOrder] })} />
+
               {selectedOrder.couponDiscrepancy && (
                 <div className="bg-amber-50 border border-amber-200 text-amber-800 text-xs rounded-xl p-4">
                   <p className="font-semibold uppercase tracking-wide mb-1">⚠️ Coupon discrepancy — needs review</p>
@@ -1218,6 +1344,20 @@ const handleCancellationAction = async (orderId: string, action: "approve" | "re
             </div>
           </DialogContent>
         </Dialog>
+      )}
+
+      {codAction && (
+        <CodActionDialog
+          action={codAction.action}
+          orders={codAction.orders}
+          onClose={() => setCodAction(null)}
+          onDone={async (message) => {
+            setCodAction(null)
+            setSelectedIds([])
+            setCodMessage(message)
+            await fetchOrders()
+          }}
+        />
       )}
 
       {cancelTarget && (

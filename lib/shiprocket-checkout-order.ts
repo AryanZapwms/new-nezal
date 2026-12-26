@@ -32,6 +32,7 @@ import { isWithinPurchaseTrackingWindow, purchaseTrackingData } from "@/lib/meta
 import { saveFastrrCustomer, isFastrrPlaceholderEmail } from "@/lib/fastrr-customers";
 import { isHiddenSize } from "@/lib/product-packs";
 import { convertCartForCheckout } from "@/lib/cart-server";
+import { newCodTracking } from "@/lib/cod-status";
 
 // Duplicated in app/api/orders/route.ts and lib/shiprocket.ts too — kept as
 // a local copy rather than a shared import since each of those call sites
@@ -250,6 +251,17 @@ async function applyPaymentTransition(order: any, payment: ReturnType<typeof cla
     );
     await Order.updateOne({ _id: order._id, orderStatus: "pending" }, { $set: { orderStatus: "processing" } });
   } else if (payment.state === "cod") {
+    // An order saved before its payment type was known: it is placed now
+    await Order.updateOne(
+      {
+        _id: order._id,
+        orderStatus: "pending",
+        paymentStatus: "pending",
+        checkoutFinalizedAt: { $exists: true, $eq: null },
+        "codTracking.status": null,
+      } as any,
+      { $set: { codTracking: newCodTracking() } }
+    );
     await Order.updateOne(
       { _id: order._id, orderStatus: "pending", paymentStatus: "pending" },
       { $set: { orderStatus: "processing", shiprocketPaymentType: "cod" } }
@@ -392,6 +404,7 @@ async function buildOrderDocument(payload: any, payment: ReturnType<typeof class
     paymentMethod: "shiprocket_checkout",
     shiprocketPaymentType: payment.isCod ? "cod" : payment.type ? "prepaid" : null,
     ...statusFieldsFor(payment.state),
+    ...(payment.state === "cod" && { codTracking: newCodTracking() }),
     shiprocketOrderId: fastrrOrderId,
     shiprocketPlatformOrderId: platformOrderId,
     totalTaxableValue: Math.round(totalTaxableValue * 100) / 100,
