@@ -3,11 +3,9 @@
 // Shared coupon eligibility + redemption logic, used by:
 //   - app/api/coupons/validate/route.ts — preview only, no mutation, called
 //     when the user types a code at checkout.
-//   - app/api/orders/route.ts (COD/CCAvenue) and
-//     app/api/razorpay/verify-payment/route.ts — server-side re-validation
-//     at order-creation/payment-verification time. NEVER trust a discount
-//     amount echoed back by the client — recompute it here from the live
-//     Coupon record against the server-verified cart total.
+//   - lib/checkout-quote.ts (COD, CCAvenue and Razorpay) — works out the
+//     discount an order gets, from the live Coupon record and the
+//     server-verified cart total.
 //   - app/api/coupons/redeem/route.ts, app/api/orders/route.ts (COD),
 //     app/api/razorpay/verify-payment/route.ts, and
 //     app/api/ccavenue/response/route.ts — the atomic usedCount increment,

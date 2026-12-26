@@ -8,17 +8,14 @@ import { sendEmail, getOrderConfirmationEmail, getAdminOrderNotificationEmail } 
 import { orderSummaryFields } from "@/lib/email-templates";
 import "@/lib/models/product"
 import "@/lib/models/user"
-import { Product } from "@/lib/models/product";
 import { autoCreateShiprocketOrder } from "@/lib/shiprocket";
 import { sendCapiPurchaseEvent, getRequestMeta } from "@/lib/meta-capi";
 import { syncUserContactFromOrder } from "@/lib/syncUserContact";
 import { sendOrderConfirmationWhatsApp } from "@/lib/whatsapp-order";
 import { CART_TOKEN_COOKIE, addCartRef, getOrCreateActiveCart, markCartConverted, parseCartRef, setCartTokenCookie, type CartIdentity } from "@/lib/cart-server";
-import { getActiveFlashSaleMap } from "@/lib/flashSale";
-import { resolveCurrentPrice } from "@/lib/pricing";
-import { isHiddenSize } from "@/lib/product-packs";
 import { newCodTracking } from "@/lib/cod-status";
-import { validateCouponServerSide, redeemCoupon } from "@/lib/coupon-server";
+import { redeemCoupon } from "@/lib/coupon-server";
+import { quoteCheckout, refusalFor, refusalForError, shownQuote, withoutCoupon, type CheckoutRequest } from "@/lib/checkout-quote";
 import { CUSTOMER_ORDER_PROJECTION, ownedOrdersFilter } from "@/lib/order-access";
 
 // Strips spaces/dashes/parens/country-code prefixes and returns a clean
@@ -41,9 +38,13 @@ export async function POST(request: NextRequest) {
       
 
 
-    const { items, shippingAddress, totalAmount, paymentMethod, shippingAmount, codCharge, shippingBreakdown, couponCode } = body;
-
-
+    // totalAmount is the total the customer saw: compared below, never charged
+    const { items, shippingAddress, totalAmount, couponCode, deliveryToken } = body;
+    // Razorpay orders are created once paid (razorpay/verify-payment)
+    const paymentMethod = body.paymentMethod || "cod";
+    if (paymentMethod !== "cod" && paymentMethod !== "ccavenue") {
+      return NextResponse.json({ error: "Please choose a payment method." }, { status: 400 });
+    }
 
     await connectDB();
 
@@ -76,128 +77,36 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    let computedTotal = 0;
-    let totalTaxableValue = 0;
-    let totalGstAmount = 0;
-    const verifiedItems = [];
+    const checkout: CheckoutRequest = {
+      items,
+      pincode: shippingAddress?.zipCode,
+      paymentMethod,
+      couponCode,
+      deliveryToken,
+    };
+    const quote = await quoteCheckout(checkout);
+    const verifiedItems = quote.lines;
 
-    const flashSaleMap = await getActiveFlashSaleMap();
+    // Not the total the customer saw: nothing is ordered, and they are shown
+    // the right one to confirm (app/checkout/page.tsx)
+    const refusal = refusalFor(quote, totalAmount);
+    if (refusal) return NextResponse.json(refusal.body, { status: refusal.status });
 
-      for (const item of items) {
-  const product = await Product.findById(item.product);
-  if (!product) {
-    return NextResponse.json({ error: `Product not found: ${item.product}` }, { status: 400 });
-  }
-
-  // Resolve price + stock from the selected size variant if one was chosen,
-  // and — either way — apply whichever sale (flash, direct, or collection)
-  // is currently active, the same way the storefront prices the item (see
-  // lib/pricing.ts). Falling back to the base product.price/stock silently,
-  // or only honoring a size's own manual discountPrice, was the bug: the
-  // customer could be charged more at checkout than they saw on every page
-  // leading up to it.
-  let realPrice: number;
-  let availableStock: number;
-
-  if (item.selectedSize?.size) {
-    const matchedSize = product.sizes?.find(
-      (s: any) =>
-        s.size === item.selectedSize.size &&
-        (item.selectedSize.sku ? s.sku === item.selectedSize.sku : true)
-    );
-
-    if (!matchedSize || isHiddenSize(matchedSize)) {
-      return NextResponse.json(
-        { error: `Selected size "${item.selectedSize.size}" is no longer available for ${product.name}` },
-        { status: 400 }
-      );
+    // COD is a confirmed purchase straight away, so the coupon use is counted
+    // here, before any DB write: if someone else just took the last use, there
+    // is no order to unwind. CCAvenue and Razorpay count it once payment is
+    // confirmed, so an abandoned payment doesn't use up a code.
+    if (paymentMethod === "cod" && quote.couponCode) {
+      const redeemResult = await redeemCoupon(quote.couponCode);
+      if (!redeemResult.success) {
+        const couponError = redeemResult.error || "This coupon could not be redeemed.";
+        const fresh = await withoutCoupon(checkout, quote, couponError);
+        return NextResponse.json(
+          { error: couponError, code: "COUPON_NOT_VALID", quote: shownQuote(fresh) },
+          { status: 409 }
+        );
+      }
     }
-
-    const resolved = resolveCurrentPrice(product, flashSaleMap, matchedSize);
-    realPrice = resolved.discountPrice ?? resolved.price;
-    availableStock = matchedSize.stock;
-  } else {
-    const resolved = resolveCurrentPrice(product, flashSaleMap, null);
-    realPrice = resolved.discountPrice ?? resolved.price;
-    availableStock = product.stock;
-  }
-
-  if (availableStock < item.quantity) {
-    return NextResponse.json({ error: `Insufficient stock for ${product.name}` }, { status: 400 });
-  }
-
-  const gstPercent = product.gstPercent ?? 0;
-
-  const lineTotal = realPrice * item.quantity;
-  const lineTaxableValue = gstPercent > 0 ? lineTotal / (1 + gstPercent / 100) : lineTotal;
-  const lineGstAmount = lineTotal - lineTaxableValue;
-
-  computedTotal += lineTotal;
-  totalTaxableValue += lineTaxableValue;
-  totalGstAmount += lineGstAmount;
-
-  verifiedItems.push({
-    product: product._id,
-    quantity: item.quantity,
-    price: realPrice,
-    gstPercent,
-    taxableValue: Math.round(lineTaxableValue * 100) / 100,
-    gstAmount: Math.round(lineGstAmount * 100) / 100,
-    selectedSize: item.selectedSize,
-  });
-}
-
-const realShipping = shippingAmount ?? 0;
-const realCodCharge = paymentMethod === "cod" ? (codCharge ?? 0) : 0;
-
-// Coupon: re-validate server-side against the just-verified item subtotal —
-// never trust discountAmount/totalAmount echoed back by the client (see
-// lib/coupon-server.ts). Mirrors app/checkout/page.tsx's own ordering: the
-// discount comes off the product subtotal only, before shipping/COD
-// surcharge are added on top.
-let verifiedCouponCode: string | null = null;
-let verifiedDiscountAmount = 0;
-
-if (couponCode) {
-  const couponResult = await validateCouponServerSide(couponCode, computedTotal);
-  if (!couponResult.valid) {
-    return NextResponse.json(
-      { error: couponResult.error || "This coupon is no longer valid." },
-      { status: 400 }
-    );
-  }
-  verifiedCouponCode = couponResult.coupon.code;
-  verifiedDiscountAmount = couponResult.discountAmount ?? 0;
-
-  // COD is treated as a confirmed purchase immediately (see the
-  // markCartConverted call below), so redeem the coupon use right here,
-  // before the order is created — if the atomic redeem loses a race
-  // (someone else just took the last use), fail before any DB write
-  // instead of creating an order we'd then have to unwind. CCAvenue and
-  // Razorpay redeem later, only once payment is actually confirmed (see
-  // their respective routes) — an abandoned or failed payment must not
-  // burn a single-use code.
-  if (paymentMethod === "cod") {
-    const redeemResult = await redeemCoupon(verifiedCouponCode);
-    if (!redeemResult.success) {
-      return NextResponse.json(
-        { error: redeemResult.error || "This coupon could not be redeemed." },
-        { status: 409 }
-      );
-    }
-  }
-}
-
-const discountedItemsTotal = Math.max(0, computedTotal - verifiedDiscountAmount);
-const realTotal = discountedItemsTotal + realShipping + realCodCharge;
-
-// fallback if the checkout page doesn't send a breakdown (e.g. old cached client bundle)
-const realShippingBreakdown = shippingBreakdown ?? {
-  baseCourierRate: Math.max(realShipping - 8, 0),
-  smartOrderFee: 5,
-  rateDriftBuffer: 3,
-  courierNameQuoted: null,
-};
 
     const orderNumber = `ORD-${Date.now()}`;
 
@@ -238,23 +147,23 @@ const realShippingBreakdown = shippingBreakdown ?? {
       guestName: user ? undefined : shippingAddress.name,
       guestPhone: user ? undefined : cleanPhone,
       items: verifiedItems,
-      totalAmount: realTotal,
-      couponCode: verifiedCouponCode,
-      discountAmount: verifiedDiscountAmount,
-      shippingAmount: realShipping,
-      shippingBreakdown: realShippingBreakdown,
-      codCharge: realCodCharge,
+      totalAmount: quote.total,
+      couponCode: quote.couponCode,
+      discountAmount: quote.discountAmount,
+      shippingAmount: quote.shippingAmount,
+      shippingBreakdown: quote.shippingBreakdown,
+      codCharge: quote.codCharge,
       shippingAddress: mappedAddress,
-      paymentMethod: paymentMethod || "cod",
+      paymentMethod,
       paymentStatus: "pending",
       orderStatus: "pending",
-      totalTaxableValue: Math.round(totalTaxableValue * 100) / 100,
-      totalGstAmount: Math.round(totalGstAmount * 100) / 100,
+      totalTaxableValue: quote.totalTaxableValue,
+      totalGstAmount: quote.totalGstAmount,
       cartId: orderCart?._id,
-      ...((paymentMethod || "cod") === "cod" && { codTracking: newCodTracking() }),
+      ...(paymentMethod === "cod" && { codTracking: newCodTracking() }),
     });
 
-    if ((paymentMethod || "cod") === "cod") {
+    if (paymentMethod === "cod") {
       await markCartConverted(orderCart?._id, order._id, verifiedItems);
     }
 
@@ -363,6 +272,9 @@ const realShippingBreakdown = shippingBreakdown ?? {
     if (newGuestToken) setCartTokenCookie(response, newGuestToken);
     return response;
   } catch (error) {
+    // Something the customer can put right, or a delivery rate to try again
+    const refusal = refusalForError(error);
+    if (refusal) return NextResponse.json(refusal.body, { status: refusal.status });
     console.error("Error creating order:", error);
     return NextResponse.json(
       { error: "Failed to create order" },

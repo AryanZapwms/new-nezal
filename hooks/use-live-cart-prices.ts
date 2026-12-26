@@ -10,7 +10,7 @@
 // tell the shopper — prices never change silently. Also returns each product's
 // GST rate, which the cart and checkout summaries read from the same request.
 
-import { useEffect, useState } from "react"
+import { useCallback, useEffect, useState } from "react"
 import { useCartStore, type CartItem } from "@/lib/store/cart-store"
 import { cartItemKey, payablePrice, repriceCartItems, type PriceChange } from "@/lib/cart-live-prices"
 
@@ -35,6 +35,7 @@ export function useLiveCartPrices(store: ItemsStore = useCartStore) {
   )
   const [gstMap, setGstMap] = useState<Record<string, number>>({})
   const [priceChanges, setPriceChanges] = useState<Record<string, PriceChange>>({})
+  const [checks, setChecks] = useState(0)
 
   useEffect(() => {
     const ids = Array.from(new Set(useItemsStore.getState().items.map((item) => item.productId)))
@@ -64,7 +65,10 @@ export function useLiveCartPrices(store: ItemsStore = useCartStore) {
       .catch(() => {})
 
     return () => controller.abort()
-  }, [priceKey, useItemsStore])
+  }, [priceKey, checks, useItemsStore])
 
-  return { gstMap, priceChanges }
+  // Reads the prices again, for when the order API answered with another total
+  const checkPrices = useCallback(() => setChecks((n) => n + 1), [])
+
+  return { gstMap, priceChanges, checkPrices }
 }

@@ -4,16 +4,17 @@
 // cart untouched.
 import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from "vitest"
 import mongoose from "mongoose"
-import crypto from "crypto"
 import { NextRequest } from "next/server"
 import { Cart } from "@/lib/models/cart"
 import { Product } from "@/lib/models/product"
 import { User } from "@/lib/models/user"
 import { Order } from "@/lib/models/order"
+import { postJson, razorpayAnswer, useFreeDelivery } from "./checkout-helpers"
 import { connectTestDb, disconnectTestDb } from "./setup-db"
 
 process.env.RAZORPAY_KEY_ID = "test-key-id"
 process.env.RAZORPAY_KEY_SECRET = "test-key-secret"
+process.env.NEXTAUTH_SECRET = "test-secret"
 
 vi.mock("next-auth", () => ({ getServerSession: vi.fn() }))
 vi.mock("@/lib/email", () => ({
@@ -30,9 +31,10 @@ vi.mock("@/lib/syncUserContact", () => ({ syncUserContactFromOrder: vi.fn().mock
 vi.mock("@/lib/whatsapp-order", () => ({ sendOrderConfirmationWhatsApp: vi.fn().mockResolvedValue(undefined) }))
 
 const ordersFetch = vi.fn()
+const ordersCreate = vi.fn()
 vi.mock("razorpay", () => {
   class MockRazorpay {
-    orders = { fetch: ordersFetch }
+    orders = { fetch: ordersFetch, create: ordersCreate }
   }
   return { default: MockRazorpay }
 })
@@ -40,10 +42,13 @@ vi.mock("razorpay", () => {
 import { getServerSession } from "next-auth"
 import { sendOrderConfirmationWhatsApp } from "@/lib/whatsapp-order"
 
+let createPOST: typeof import("@/app/api/razorpay/create-order/route").POST
 let verifyPOST: typeof import("@/app/api/razorpay/verify-payment/route").POST
 
 beforeAll(async () => {
   await connectTestDb()
+  await useFreeDelivery()
+  ;({ POST: createPOST } = await import("@/app/api/razorpay/create-order/route"))
   ;({ POST: verifyPOST } = await import("@/app/api/razorpay/verify-payment/route"))
 })
 
@@ -59,8 +64,14 @@ beforeEach(async () => {
   vi.mocked(sendOrderConfirmationWhatsApp).mockClear()
 })
 
-function signature(orderId: string, paymentId: string) {
-  return crypto.createHmac("sha256", process.env.RAZORPAY_KEY_SECRET!).update(`${orderId}|${paymentId}`).digest("hex")
+// Starts the payment as the checkout page does, and returns the signed order
+async function startPayment(razorpayOrderId: string, productId: string, totalAmount: number) {
+  ordersCreate.mockImplementation(async (options: any) => ({ id: razorpayOrderId, ...options }))
+  const res = await createPOST(
+    postJson("/api/razorpay/create-order", { items: [{ product: productId, quantity: 1 }], shippingAddress: shippingAddress(), totalAmount })
+  )
+  expect(res.status).toBe(200)
+  return (await res.json()).checkout
 }
 
 function shippingAddress() {
@@ -96,13 +107,8 @@ describe("Razorpay verify-payment: cart conversion", () => {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          razorpayOrderId,
-          razorpayPaymentId,
-          razorpaySignature: signature(razorpayOrderId, razorpayPaymentId),
-          items: [{ product: product._id.toString(), quantity: 1 }],
-          shippingAddress: shippingAddress(),
-          totalAmount: 600,
-          shippingAmount: 0,
+          ...razorpayAnswer(razorpayOrderId, razorpayPaymentId),
+          checkout: await startPayment(razorpayOrderId, product._id.toString(), 600),
         }),
       }),
     )
@@ -143,13 +149,8 @@ describe("Razorpay verify-payment: cart conversion", () => {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          razorpayOrderId,
-          razorpayPaymentId,
-          razorpaySignature: signature(razorpayOrderId, razorpayPaymentId),
-          items: [{ product: product._id.toString(), quantity: 1 }],
-          shippingAddress: shippingAddress(),
-          totalAmount: 300,
-          shippingAmount: 0,
+          ...razorpayAnswer(razorpayOrderId, razorpayPaymentId),
+          checkout: await startPayment(razorpayOrderId, product._id.toString(), 300),
         }),
       }),
     )
@@ -178,10 +179,7 @@ describe("Razorpay verify-payment: cart conversion", () => {
           razorpayOrderId: "order_bad",
           razorpayPaymentId: "pay_bad",
           razorpaySignature: "totally-wrong-signature",
-          items: [{ product: product._id.toString(), quantity: 1 }],
-          shippingAddress: shippingAddress(),
-          totalAmount: 400,
-          shippingAmount: 0,
+          checkout: await startPayment("order_bad", product._id.toString(), 400),
         }),
       }),
     )

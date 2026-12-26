@@ -1,108 +1,69 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getShippingRate } from "@/lib/shiprocket";
+import mongoose from "mongoose";
 import { Product } from "@/lib/models/product";
 import { connectDB } from "@/lib/db";
+import { isItemQuantity, MAX_ORDER_LINES } from "@/lib/checkout-items";
+import { RATE_UNAVAILABLE } from "@/lib/checkout-math";
+import {
+  DeliveryRateError,
+  isPincode,
+  lookUpDeliveryRate,
+  SHIPPING_BUFFER,
+  signDeliveryRate,
+  type ParcelLine,
+} from "@/lib/delivery-rate";
 
-const SMART_ORDER_FEE = 0;
-const RATE_DRIFT_BUFFER = 0;
-const SHIPPING_BUFFER = SMART_ORDER_FEE + RATE_DRIFT_BUFFER;
-
+// The delivery rate the checkout page shows. `token` is that rate, signed, so
+// the order can use the same one (lib/delivery-rate.ts).
 export async function POST(req: NextRequest) {
   try {
-    const body = await req.json();
-    const { pincode, items, cod } = body;
+    const { pincode, items } = await req.json();
 
-    console.log("[shipping-rate] Incoming request body:", JSON.stringify(body, null, 2));
-
-    if (!pincode || !/^\d{6}$/.test(String(pincode))) {
+    if (!isPincode(pincode)) {
       return NextResponse.json({ error: "Valid 6-digit pincode required" }, { status: 400 });
     }
-    if (!Array.isArray(items) || items.length === 0) {
+    if (!Array.isArray(items) || items.length === 0 || items.length > MAX_ORDER_LINES) {
       return NextResponse.json({ error: "items array required" }, { status: 400 });
     }
 
-    await connectDB();
-
-    const productIds = items.map((i: any) => i.productId);
-    const products = await Product.find({ _id: { $in: productIds } })
-      .select("weight length breadth height sizes"); // ← now also fetch sizes
-
-    const productMap = new Map(products.map((p: any) => [p._id.toString(), p]));
-
-    // Resolve per-item weight + dimensions: prefer the selected size's own
-    // values, fall back to the base product's if the size has none set.
-    const resolveDims = (item: any) => {
-      const product = productMap.get(item.productId);
-      if (!product) return { weight: 0.3, length: 10, breadth: 10, height: 10 };
-
-      let matchedSize: any = null;
-      if (item.selectedSize?.size) {
-        matchedSize = product.sizes?.find((s: any) => s.size === item.selectedSize.size);
-      }
-
-      return {
-        weight: matchedSize?.weight ?? product.weight ?? 0.3,
-        length: matchedSize?.length ?? product.length ?? 10,
-        breadth: matchedSize?.breadth ?? product.breadth ?? 10,
-        height: matchedSize?.height ?? product.height ?? 10,
-      };
-    };
-
-    const totalWeight = items.reduce((sum: number, i: any) => {
-      const dims = resolveDims(i);
-      return sum + dims.weight * (i.quantity ?? 1);
-    }, 0);
-
-    const boxLength = Math.max(...items.map((i: any) => resolveDims(i).length));
-    const boxBreadth = Math.max(...items.map((i: any) => resolveDims(i).breadth));
-    const boxHeight = items.reduce((sum: number, i: any) => {
-      const dims = resolveDims(i);
-      return sum + dims.height * (i.quantity ?? 1);
-    }, 0);
-
-    console.log("[shipping-rate] Computed box:", { totalWeight, boxLength, boxBreadth, boxHeight, cod: !!cod });
-
-    const { cheapest, options } = await getShippingRate({
-      deliveryPincode: String(pincode),
-      weight: Math.max(totalWeight, 0.1),
-      cod: !!cod,
-      length: boxLength,
-      breadth: boxBreadth,
-      height: boxHeight,
-    });
-
-    if (!cheapest) {
-      return NextResponse.json({ serviceable: false, error: "Not serviceable to this pincode" });
+    const lines: ParcelLine[] = items.map((i: any) => ({
+      productId: String(i?.productId ?? ""),
+      size: typeof i?.selectedSize?.size === "string" ? i.selectedSize.size : null,
+      quantity: i?.quantity ?? 1,
+    }));
+    if (lines.some((l) => !mongoose.isObjectIdOrHexString(l.productId) || !isItemQuantity(l.quantity))) {
+      return NextResponse.json({ error: "Please check the items in your cart." }, { status: 400 });
     }
 
-    console.log("[shipping-rate] Final rate breakdown:", {
-      baseCourierRate: cheapest.rate,
-      buffer: SHIPPING_BUFFER,
-      finalRate: cheapest.rate + SHIPPING_BUFFER,
-      codCharge: cheapest.codCharge,
-      freightCharge: cheapest.freightCharge,
-      courierName: cheapest.courierName,
-    });
+    await connectDB();
+    const products = await Product.find({ _id: { $in: lines.map((l) => l.productId) } })
+      .select("weight length breadth height sizes")
+      .lean();
+    const byId = new Map((products as any[]).map((p) => [String(p._id), p]));
+
+    const { rate, cheapest, options, weight } = await lookUpDeliveryRate(String(pincode), lines, byId);
 
     return NextResponse.json({
       serviceable: true,
       rate: cheapest.rate + SHIPPING_BUFFER,
-      breakdown: {
-        baseCourierRate: cheapest.rate,
-        smartOrderFee: SMART_ORDER_FEE,
-        rateDriftBuffer: RATE_DRIFT_BUFFER,
-        courierNameQuoted: cheapest.courierName,
-      },
+      breakdown: rate.breakdown,
       freightCharge: cheapest.freightCharge,
-      codCharge: cheapest.codCharge,
+      codCharge: rate.codCharge,
       courierName: cheapest.courierName,
       etd: cheapest.etd,
-      weight: totalWeight,
+      weight,
       options,
+      token: signDeliveryRate(String(pincode), lines, rate),
     });
-
-  } catch (err: any) {
-    console.error("Shipping rate error:", err.message);
-    return NextResponse.json({ error: err.message ?? "Failed to fetch shipping rate" }, { status: 500 });
+  } catch (err) {
+    if (err instanceof DeliveryRateError) {
+      return NextResponse.json(
+        { serviceable: false, code: err.code, error: err.message },
+        // Not a failure: there is no courier for this pincode
+        { status: err.code === "NOT_SERVICEABLE" ? 200 : 503 }
+      );
+    }
+    console.error("Shipping rate error:", err instanceof Error ? err.message : err);
+    return NextResponse.json({ serviceable: false, code: "DELIVERY_RATE_UNAVAILABLE", error: RATE_UNAVAILABLE }, { status: 500 });
   }
 }

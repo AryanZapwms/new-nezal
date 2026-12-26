@@ -1,17 +1,18 @@
 // Coupon use must be counted by each checkout's own server code: the public
 // /api/coupons/redeem route is admin only.
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
-import crypto from "crypto"
 import mongoose from "mongoose"
 import { NextRequest } from "next/server"
 import { Cart } from "@/lib/models/cart"
 import { Coupon } from "@/lib/models/coupon"
 import { Order } from "@/lib/models/order"
 import { Product } from "@/lib/models/product"
+import { razorpayAnswer, useFreeDelivery } from "./checkout-helpers"
 import { connectTestDb, disconnectTestDb } from "./setup-db"
 
 process.env.RAZORPAY_KEY_ID = "test-key-id"
 process.env.RAZORPAY_KEY_SECRET = "test-key-secret"
+process.env.NEXTAUTH_SECRET = "test-secret"
 
 vi.mock("next-auth", () => ({ getServerSession: vi.fn().mockResolvedValue(null) }))
 vi.mock("@/lib/email", () => ({
@@ -29,17 +30,22 @@ vi.mock("@/lib/syncUserContact", () => ({ syncUserContactFromOrder: vi.fn().mock
 vi.mock("@/lib/whatsapp-order", () => ({ sendOrderConfirmationWhatsApp: vi.fn().mockResolvedValue(undefined) }))
 vi.mock("razorpay", () => ({
   default: class {
-    orders = { fetch: async () => ({ amount: 45000 }) }
+    orders = {
+      create: async (options: any) => ({ id: "order_1", ...options }),
+      fetch: async () => ({ amount: 45000 }),
+    }
   },
 }))
 vi.mock("@/lib/ccavenue", () => ({ decrypt: vi.fn(() => ""), parseCCAvenueResponse: vi.fn() }))
 import { parseCCAvenueResponse } from "@/lib/ccavenue"
 
-let ordersPOST: any, verifyPOST: any, ccavenuePOST: any
+let ordersPOST: any, createPOST: any, verifyPOST: any, ccavenuePOST: any
 
 beforeAll(async () => {
   await connectTestDb()
+  await useFreeDelivery()
   ;({ POST: ordersPOST } = await import("@/app/api/orders/route"))
+  ;({ POST: createPOST } = await import("@/app/api/razorpay/create-order/route"))
   ;({ POST: verifyPOST } = await import("@/app/api/razorpay/verify-payment/route"))
   ;({ POST: ccavenuePOST } = await import("@/app/api/ccavenue/response/route"))
 })
@@ -80,10 +86,9 @@ describe("coupon use is counted once per real order", () => {
   })
 
   it("Razorpay", async () => {
-    const sign = crypto.createHmac("sha256", "test-key-secret").update("order_1|pay_1").digest("hex")
-    const res = await verifyPOST(
-      post("/api/razorpay/verify-payment", order({ razorpayOrderId: "order_1", razorpayPaymentId: "pay_1", razorpaySignature: sign, shippingAmount: 0 })),
-    )
+    const { checkout } = await (await createPOST(post("/api/razorpay/create-order", order({})))).json()
+    expect(await used()).toBe(0)
+    const res = await verifyPOST(post("/api/razorpay/verify-payment", { ...razorpayAnswer("order_1", "pay_1"), checkout }))
     expect(res.status).toBe(200)
     expect(await used()).toBe(1)
   })
