@@ -18,6 +18,7 @@ import { Order } from "@/lib/models/order"
 import { Collection } from "@/lib/models/collection"
 import { FlashSale } from "@/lib/models/flashsale"
 import { setDirectSale, applyCollectionSale } from "@/lib/sale"
+import { postConfirmed, useFreeDelivery } from "./checkout-helpers"
 import { connectTestDb, disconnectTestDb } from "./setup-db"
 
 vi.mock("next-auth", () => ({ getServerSession: vi.fn() }))
@@ -49,6 +50,7 @@ let ccavenueResponsePOST: typeof import("@/app/api/ccavenue/response/route").POS
 
 beforeAll(async () => {
   await connectTestDb()
+  await useFreeDelivery()
   ;({ POST: ordersPOST } = await import("@/app/api/orders/route"))
   ;({ POST: ccavenueResponsePOST } = await import("@/app/api/ccavenue/response/route"))
 })
@@ -277,8 +279,8 @@ describe("checkout price for a selected size matches storefront pricing preceden
     })
   }
 
-  function orderRequestForSize(productId: string) {
-    return makeOrderRequest({
+  function orderForSize(productId: string) {
+    return postConfirmed(ordersPOST, "/api/orders", {
       items: [
         {
           product: productId,
@@ -287,7 +289,7 @@ describe("checkout price for a selected size matches storefront pricing preceden
         },
       ],
       shippingAddress: shippingAddress(),
-      totalAmount: 0, // deliberately wrong — the server must ignore this and recompute
+      totalAmount: 0, // not the total: the server works it out and it is confirmed
       paymentMethod: "cod",
     })
   }
@@ -295,7 +297,7 @@ describe("checkout price for a selected size matches storefront pricing preceden
   it("(a) no sale at all charges the size's own full price", async () => {
     const product = await makeSizedProduct()
 
-    const res = await ordersPOST(orderRequestForSize(product._id.toString()))
+    const res = await orderForSize(product._id.toString())
     expect(res.status).toBe(201)
     const { orderId } = await res.json()
 
@@ -314,7 +316,7 @@ describe("checkout price for a selected size matches storefront pricing preceden
     const product = await makeSizedProduct({ collectionSlug: collection.slug })
     await applyCollectionSale(collection.slug, 20) // 20% off
 
-    const res = await ordersPOST(orderRequestForSize(product._id.toString()))
+    const res = await orderForSize(product._id.toString())
     expect(res.status).toBe(201)
     const { orderId } = await res.json()
 
@@ -326,7 +328,7 @@ describe("checkout price for a selected size matches storefront pricing preceden
     const product = await makeSizedProduct()
     await setDirectSale(product._id.toString(), 30) // 30% off
 
-    const res = await ordersPOST(orderRequestForSize(product._id.toString()))
+    const res = await orderForSize(product._id.toString())
     expect(res.status).toBe(201)
     const { orderId } = await res.json()
 
@@ -349,7 +351,7 @@ describe("checkout price for a selected size matches storefront pricing preceden
     })
     await applyCollectionSale(collection.slug, 20) // would otherwise be 160
 
-    const res = await ordersPOST(orderRequestForSize(product._id.toString()))
+    const res = await orderForSize(product._id.toString())
     expect(res.status).toBe(201)
     const { orderId } = await res.json()
 
@@ -380,7 +382,7 @@ describe("checkout price for a selected size matches storefront pricing preceden
       isActive: true,
     })
 
-    const res = await ordersPOST(orderRequestForSize(product._id.toString()))
+    const res = await orderForSize(product._id.toString())
     expect(res.status).toBe(201)
     const { orderId } = await res.json()
 

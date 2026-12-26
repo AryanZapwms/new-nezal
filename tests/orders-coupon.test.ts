@@ -17,6 +17,7 @@ import { Product } from "@/lib/models/product"
 import { User } from "@/lib/models/user"
 import { Order } from "@/lib/models/order"
 import { Coupon } from "@/lib/models/coupon"
+import { useFreeDelivery } from "./checkout-helpers"
 import { connectTestDb, disconnectTestDb } from "./setup-db"
 
 vi.mock("next-auth", () => ({ getServerSession: vi.fn() }))
@@ -40,6 +41,7 @@ let ordersPOST: typeof import("@/app/api/orders/route").POST
 
 beforeAll(async () => {
   await connectTestDb()
+  await useFreeDelivery()
   ;({ POST: ordersPOST } = await import("@/app/api/orders/route"))
 })
 
@@ -175,16 +177,22 @@ describe("stale coupon at order creation — rejects with zero side effects", ()
     const product = await makeProduct()
     await Coupon.create({ code: "SAVE10", discountType: "percentage", discountValue: 10, maxUses: 100 })
 
-    const res = await ordersPOST(
-      makeOrderRequest({
-        items: [{ product: product._id.toString(), quantity: 1, price: 500 }],
-        shippingAddress: shippingAddress(),
-        totalAmount: 9999, // deliberately wrong client-echoed total — must be ignored
-        paymentMethod: "cod",
-        couponCode: "save10", // lowercase on purpose — normalization should still match
-      }),
-    )
+    const body = {
+      items: [{ product: product._id.toString(), quantity: 1, price: 500 }],
+      shippingAddress: shippingAddress(),
+      totalAmount: 9999, // not the total: nothing is ordered until the right one is confirmed
+      paymentMethod: "cod",
+      couponCode: "save10", // lowercase on purpose — normalization should still match
+    }
+    const changed = await ordersPOST(makeOrderRequest(body))
+    expect(changed.status).toBe(409)
+    const { code, quote } = await changed.json()
+    expect(code).toBe("TOTAL_CHANGED")
+    expect(quote).toMatchObject({ itemsTotal: 500, couponCode: "SAVE10", discountAmount: 50, total: 450 })
+    expect(await Order.countDocuments({})).toBe(0)
+    expect((await Coupon.findOne({ code: "SAVE10" }))!.usedCount).toBe(0)
 
+    const res = await ordersPOST(makeOrderRequest({ ...body, totalAmount: quote.total }))
     expect(res.status).toBe(201)
     const { orderId } = await res.json()
     const order = await Order.findById(orderId)
