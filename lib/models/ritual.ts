@@ -13,6 +13,18 @@ const ritualStepSchema = new mongoose.Schema(
   { _id: false }
 )
 
+// A product's size/pack and card image inside this ritual only. No default:
+// rituals saved before this have no `productOptions`. Rules: lib/ritual-products.ts.
+const ritualProductOptionSchema = new mongoose.Schema(
+  {
+    product: { type: mongoose.Schema.Types.ObjectId, ref: "Product", required: true },
+    sizeIndex: { type: Number, min: 0 },
+    sizeId: { type: mongoose.Schema.Types.ObjectId },
+    image: { type: String, trim: true },
+  },
+  { _id: false }
+)
+
 const ritualSchema = new mongoose.Schema(
   {
     name: { type: String, required: true },             // "Clear Skin Ritual"
@@ -32,6 +44,7 @@ const ritualSchema = new mongoose.Schema(
 
     // Curated product list for this ritual (admin-selected, ordered)
     products: [{ type: mongoose.Schema.Types.ObjectId, ref: "Product" }],
+    productOptions: { type: [ritualProductOptionSchema], default: undefined },
 
     sortOrder: { type: Number, default: 0 },             // controls homepage card order
     isActive: { type: Boolean, default: true },

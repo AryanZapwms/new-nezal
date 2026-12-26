@@ -53,7 +53,7 @@ export async function PUT(request: Request) {
       .sort({ sortOrder: 1, createdAt: -1 })
       .populate("company", "name")
       .populate("category", "name")
-      .select("name price discountPrice image stock isActive company category sortOrder")
+      .select("name price discountPrice image stock sizes isActive company category sortOrder")
       .lean()
 
     return NextResponse.json({

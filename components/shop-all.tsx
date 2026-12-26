@@ -23,6 +23,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
+import { CONCERNS, SKIN_TYPES, SOAP_COLLECTIONS } from "@/lib/shop-filter-options";
 import { Filter, X, Search, ChevronDown, ChevronUp, SlidersHorizontal } from "lucide-react";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -96,40 +97,6 @@ const CATEGORIES = [
   { slug: "intimate-hygiene", label: "Intimate Hygiene" },
   { slug: "gift-kits",        label: "Gift Kits" },
   { slug: "massage-oil",      label: "Massage Oil" },
-];
-
-const CONCERNS = [
-  { slug: "acne",           label: "Acne" },
-  { slug: "dandruff",       label: "Dandruff" },
-  { slug: "hairfall",       label: "Hairfall" },
-  { slug: "dryness",        label: "Dryness" },
-  { slug: "pigmentation",   label: "Pigmentation" },
-  { slug: "dullness",       label: "Dullness" },
-  { slug: "oily-skin",      label: "Oily Skin" },
-  { slug: "sensitive-skin", label: "Sensitive Skin" },
-  { slug: "open-pores",     label: "Open Pores" },
-  { slug: "stress-relief",  label: "Stress Relief" },
-  { slug: "hydration",      label: "Hydration" },
-  { slug: "thinning-hair",  label: "Thinning Hair" },
-];
-
-const SKIN_TYPES = [
-  { slug: "dry",         label: "Dry" },
-  { slug: "oily",        label: "Oily" },
-  { slug: "combination", label: "Combination" },
-  { slug: "sensitive",   label: "Sensitive" },
-  { slug: "normal",      label: "Normal" },
-  { slug: "all",         label: "All Types" },
-];
-
-const SOAP_COLLECTIONS = [
-  { slug: "rock-soap",      label: "Rock Soap" },
-  { slug: "designer-soap",  label: "Designer Soap" },
-  { slug: "premium-soap",   label: "Premium Soap" },
-  { slug: "aissis-soap",    label: "Aissis Soap" },
-  { slug: "chip-soap",      label: "Chip Soap" },
-  { slug: "round-soap",     label: "Round Soap" },
-  { slug: "doobie-soap",    label: "Doobie Soap" },
 ];
 
 // ─── Main component ───────────────────────────────────────────────────────────
@@ -352,7 +319,7 @@ function ShopContent({ initialSearch = "", initialListing, initialCompanies }: S
               <div className="flex items-center gap-4">
                 <p className="text-sm text-gray-500">
                   <span className="font-medium text-gray-800">
-                    {searchQuery ? filteredProducts.length : totalProducts}
+                    {totalProducts}
                   </span>{" "}products found
                 </p>
                 <div className="h-5 w-px bg-gray-200" />
@@ -646,35 +613,11 @@ function FilterSidebar({ companies, filters, setFilter, sortBy, setSortBy, clear
 
       {/* Price */}
       <Section label="Price range" open={open.price} onToggle={() => toggle("price")}>
-        <div className="space-y-4">
-          <Slider
-            min={0} max={10000} step={50}
-            value={[filters.minPrice, filters.maxPrice]}
-            onValueChange={([min, max]: number[]) => { setFilter("minPrice", min); setFilter("maxPrice", max); }}
-            className="my-1"
-          />
-          <div className="flex items-center gap-2">
-            <div className="flex-1">
-              <label className="mb-1 block text-xs text-gray-500">Min (₹)</label>
-              <input
-                type="number" value={filters.minPrice} min={0}
-                onChange={(e) => setFilter("minPrice", Math.min(Number(e.target.value), filters.maxPrice - 50))}
-                className="w-full rounded-lg border border-gray-200 p-2 text-sm"
-              />
-            </div>
-            <div className="flex-1">
-              <label className="mb-1 block text-xs text-gray-500">Max (₹)</label>
-              <input
-                type="number" value={filters.maxPrice} max={10000}
-                onChange={(e) => setFilter("maxPrice", Math.max(Number(e.target.value), filters.minPrice + 50))}
-                className="w-full rounded-lg border border-gray-200 p-2 text-sm"
-              />
-            </div>
-          </div>
-          <div className="flex justify-between text-xs text-gray-400">
-            <span>₹0</span><span>₹2.5k</span><span>₹5k</span><span>₹7.5k</span><span>₹10k</span>
-          </div>
-        </div>
+        <PriceRange
+          min={filters.minPrice}
+          max={filters.maxPrice}
+          onChange={(min, max) => { setFilter("minPrice", min); setFilter("maxPrice", max); }}
+        />
       </Section>
 
       {/* Sort (mobile only — desktop has it in top bar) */}
@@ -692,6 +635,66 @@ function FilterSidebar({ companies, filters, setFilter, sortBy, setSortBy, clear
             </SelectContent>
           </Select>
         </Section>
+      </div>
+    </div>
+  );
+}
+
+// Holds what's being dragged or typed, and applies it on release, Enter or
+// leaving the box, so one change sends one request and a price can be typed
+// digit by digit.
+function PriceRange({ min, max, onChange }: { min: number; max: number; onChange: (min: number, max: number) => void }) {
+  const [range, setRange] = useState([min, max]);
+  const [text, setText] = useState([String(min), String(max)]);
+
+  // The applied range can change from outside: Clear all, or removing the tag
+  useEffect(() => {
+    setRange([min, max]);
+    setText([String(min), String(max)]);
+  }, [min, max]);
+
+  const apply = (nextMin: number, nextMax: number) => {
+    if (nextMin !== min || nextMax !== max) { onChange(nextMin, nextMax); return; }
+    setRange([min, max]);
+    setText([String(min), String(max)]);
+  };
+  const applyText = () => {
+    const read = (value: string, fallback: number) => {
+      const n = value.trim() === "" ? fallback : Number(value);
+      return Number.isFinite(n) ? Math.min(10000, Math.max(0, n)) : fallback;
+    };
+    const a = read(text[0], 0);
+    const b = read(text[1], 10000);
+    apply(Math.min(a, b), Math.max(a, b));
+  };
+  const box = (i: 0 | 1, id: string, label: string) => (
+    <div className="flex-1">
+      <label htmlFor={id} className="mb-1 block text-xs text-gray-500">{label}</label>
+      <input
+        id={id} type="number" min={0} max={10000} value={text[i]}
+        onChange={(e) => setText(i === 0 ? [e.target.value, text[1]] : [text[0], e.target.value])}
+        onBlur={applyText}
+        onKeyDown={(e) => { if (e.key === "Enter") applyText(); }}
+        className="w-full rounded-lg border border-gray-200 p-2 text-sm"
+      />
+    </div>
+  );
+
+  return (
+    <div className="space-y-4">
+      <Slider
+        min={0} max={10000} step={50}
+        value={range}
+        onValueChange={(value: number[]) => { setRange(value); setText(value.map(String)); }}
+        onValueCommit={([a, b]: number[]) => apply(a, b)}
+        className="my-1"
+      />
+      <div className="flex items-center gap-2">
+        {box(0, "price-min", "Min (₹)")}
+        {box(1, "price-max", "Max (₹)")}
+      </div>
+      <div className="flex justify-between text-xs text-gray-400">
+        <span>₹0</span><span>₹2.5k</span><span>₹5k</span><span>₹7.5k</span><span>₹10k</span>
       </div>
     </div>
   );

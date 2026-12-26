@@ -18,6 +18,8 @@ interface ImageUploadFieldProps {
   id?: string
   /** Inline validation message — e.g. shown after a failed submit. Renders a red border + helper text. */
   error?: string
+  /** For forms that draw their own preview */
+  hidePreview?: boolean
 }
 
 export function ImageUploadField({
@@ -29,6 +31,7 @@ export function ImageUploadField({
   placeholder = "https://...",
   id = "image-upload",
   error,
+  hidePreview = false,
 }: ImageUploadFieldProps) {
   const [isUploading, setIsUploading] = useState(false)
   const [uploadError, setUploadError] = useState<string | null>(null)
@@ -140,7 +143,7 @@ export function ImageUploadField({
       {error && <p className="text-sm text-destructive mt-1.5">{error}</p>}
 
       {/* Preview */}
-      {value && (
+      {value && !hidePreview && (
         <div className="mt-3">
           <p className="text-sm text-muted-foreground mb-2">Preview</p>
           <img

@@ -11,7 +11,9 @@ import { getActiveFlashSaleMap, applyFlashSaleToList } from "@/lib/flashSale";
 import { computeEffectiveSale } from "@/lib/sale";
 import { notifyProductWebhook } from "@/lib/shiprocket-webhooks";
 import { listProducts } from "@/lib/product-listing";
+import { parseShopFilters } from "@/lib/shop-filters";
 import { parseTagInput } from "@/lib/product-tags";
+import { parseBannerInput } from "@/lib/product-banner";
 import { prepareSizesForSave } from "@/lib/product-packs";
 
 // ── FIX: normalize any value (string with commas/newlines, or array) → string[] ──
@@ -79,9 +81,15 @@ export async function GET(request: NextRequest) {
       includeInactive = await isAdmin();
     }
 
+    // Skin concern, skin type, soap collection and price
+    const parsedFilters = parseShopFilters(searchParams);
+    if (!parsedFilters.ok) {
+      return NextResponse.json({ error: parsedFilters.error }, { status: 400 });
+    }
+
     // Shared with the server-rendered shop pages — see lib/product-listing.ts
     return NextResponse.json(
-      await listProducts({ company, category, search, page, limit, exclude, sort, includeInactive })
+      await listProducts({ company, category, search, page, limit, exclude, sort, includeInactive, filters: parsedFilters.filters })
     );
   } catch (error) {
     console.error("Error fetching products:", error);
@@ -116,6 +124,12 @@ export async function POST(request: Request) {
     const tagUpdate = parseTagInput(body);
     if (tagUpdate && !tagUpdate.ok) {
       return NextResponse.json({ error: tagUpdate.error }, { status: 400 });
+    }
+
+    // Banner: same rule, a request that doesn't mention it changes nothing
+    const bannerUpdate = parseBannerInput(body);
+    if (bannerUpdate && !bannerUpdate.ok) {
+      return NextResponse.json({ error: bannerUpdate.error }, { status: 400 });
     }
 
     // Sizes and packs: checked, and packs priced from their base size
@@ -187,6 +201,7 @@ export async function POST(request: Request) {
       gstPercent: gstPercent !== undefined && gstPercent !== "" ? Number(gstPercent) : null,
       hsn: typeof hsn === "string" ? hsn.trim() : "",
       ...(tagUpdate?.ok ? tagUpdate.set : {}),
+      ...(bannerUpdate?.ok ? bannerUpdate.set : {}),
     });
 
     await product.save();
