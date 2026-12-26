@@ -1,6 +1,7 @@
 // COD payout upload and the unpaid list, through the real routes: every group,
 // saving, repeated and simultaneous uploads, undo, access, limits and the CSV.
 // Fake orders and fake files only.
+import * as XLSX from "xlsx"
 import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from "vitest"
 import mongoose from "mongoose"
 import { NextRequest } from "next/server"
@@ -208,6 +209,22 @@ describe("the preview", () => {
       if (reason) expect(p.rows[i].reason, label).toContain(reason)
     })
     expect((await preview(payoutFile([rowFor(await make({ awbCode: null }), { AWB: "123" })]))).rows[0].group).toBe("ready")
+  })
+
+  it.each(["xls", "xlsx", "csv"] as const)("matches an AWB that Excel stored as a number with the text on the order (%s)", async (type) => {
+    const order = await make({ awbCode: "14112362985420" })
+    const other = await make({ awbCode: "14112362985421" })
+    const file = payoutFile([rowFor(order, { AWB: 14112362985420 }), rowFor(other, { AWB: 14112362985420 })], { type })
+    // Really a number in the Excel file, not text
+    if (type !== "csv") expect(XLSX.read(file).Sheets["AWB level report"].B2).toMatchObject({ t: "n", v: 14112362985420 })
+    const { rows, groups } = await preview(file)
+    expect(rows[0]).toMatchObject({ group: "ready", reason: null })
+    // A CSV only has what Excel showed (1.41124E+13), so there the last digit can't differ
+    if (type !== "csv") {
+      expect(rows[0].awb).toBe("14112362985420")
+      expect(rows[1]).toMatchObject({ group: "check", reason: "The order has another AWB: 14112362985421" })
+      expect(groups.check.count).toBe(1)
+    }
   })
 })
 
