@@ -5,6 +5,7 @@ import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from "vites
 import { Company } from "@/lib/models/company"
 import { Category } from "@/lib/models/category"
 import { Product } from "@/lib/models/product"
+import { User } from "@/lib/models/user"
 import { connectTestDb, disconnectTestDb } from "./setup-db"
 import {
   CUSTOM_TAG_MAX_LENGTH,
@@ -43,7 +44,9 @@ afterAll(async () => {
 })
 
 beforeEach(async () => {
-  await Promise.all([Product.deleteMany({}), Company.deleteMany({}), Category.deleteMany({})])
+  await Promise.all([Product.deleteMany({}), Company.deleteMany({}), Category.deleteMany({}), User.deleteMany({})])
+  // Admin routes look the caller up in the database
+  await User.create({ email: "admin@x.test", name: "Admin", role: "admin" })
   const company = await Company.create({ name: "Nezal", slug: "nezal", isActive: true })
   const category = await Category.create({ name: "Face Care", slug: "face-care", company: company._id, isActive: true })
   companyId = String(company._id)

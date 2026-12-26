@@ -38,6 +38,9 @@ const cartItemSchema = new mongoose.Schema({
   addedAt: { type: Date, default: Date.now },
 })
 
+// Product + size + quantity, as compared by lib/cart-lines.ts
+const cartLineSchema = new mongoose.Schema({ product: String, size: String, quantity: Number }, { _id: false })
+
 const cartSchema = new mongoose.Schema(
   {
     // Exactly one of user / guestToken is set.
@@ -60,6 +63,20 @@ const cartSchema = new mongoose.Schema(
 
     convertedOrderId: { type: mongoose.Schema.Types.ObjectId, ref: "Order", default: null },
     convertedAt: { type: Date, default: null },
+
+    // ── Keeping ordered items from coming back (lib/cart-server.ts) ──
+    // Ids of the browser carts synced into this one (cartRef in
+    // lib/store/cart-store.ts). Once this cart is converted, a sync that still
+    // carries one of them is late: it's from before the order.
+    refs: { type: [String], default: undefined },
+    // Shiprocket checkouts started from this cart, with what was in each, so
+    // the order that comes back converts exactly this cart.
+    checkouts: {
+      type: [new mongoose.Schema({ orderId: String, items: [cartLineSchema], startedAt: Date }, { _id: false })],
+      default: undefined,
+    },
+    // What the order took out of the cart. Set with status "converted".
+    orderedItems: { type: [cartLineSchema], default: undefined },
 
     // ── WhatsApp abandoned-cart reminders (app/api/cron/abandoned-cart-whatsapp) ──
     // Per-cart: fine here, since a reminder is tied to one specific
@@ -100,6 +117,10 @@ cartSchema.index(
   { guestToken: 1 },
   { unique: true, partialFilterExpression: { status: "active", guestToken: { $type: "string" } } },
 )
+
+// Back the late-sync and Shiprocket order lookups in lib/cart-server.ts
+cartSchema.index({ refs: 1 }, { sparse: true })
+cartSchema.index({ "checkouts.orderId": 1 }, { sparse: true })
 
 // Backs both the admin abandoned-cart list (status + recency sort) and any
 // future cleanup/cron job.

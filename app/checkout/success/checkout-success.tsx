@@ -91,13 +91,12 @@ export async function renderCheckoutSuccess(
 
   // A Shop Now order bought one item: the saved cart stays as it is
   if (isCheckoutOrderConfirmed(order) && !buyNow) {
-    // Convert the server-side cart mirror BEFORE rendering: otherwise
-    // components/cart-hydrator.tsx re-fetches the still-active server cart
-    // right after ClearCartOnSuccess empties the local one, and adopts it
-    // back (the "cart badge still shows 1" bug).
+    // Convert the server-side cart mirror BEFORE rendering, if confirming the
+    // order didn't already: components/cart-hydrator.tsx then finds this
+    // browser's cart was ordered and takes the ordered items out.
     try {
       const identity = await resolveCartIdentityFromGuestToken((await cookies()).get(CART_TOKEN_COOKIE)?.value || null)
-      await convertCartForOffsiteOrder(identity, order._id, order.createdAt)
+      await convertCartForOffsiteOrder(identity, order._id, order.createdAt, order.shiprocketPlatformOrderId)
     } catch (err) {
       console.error("[checkout-success] Failed to convert server cart:", err)
     }

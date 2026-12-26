@@ -9,6 +9,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/app/api/auth/[...nextauth]/route";
+import { isAdmin } from "@/lib/admin-check";
 import { connectDB } from "@/lib/db";
 import { Order } from "@/lib/models/order";
 import { formatShippingAddress, parseShippingAddressEdit } from "@/lib/shiprocket-address";
@@ -16,7 +17,7 @@ import { formatShippingAddress, parseShippingAddressEdit } from "@/lib/shiprocke
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   // Admin only
   const session = await getServerSession(authOptions);
-  if (!session?.user || (session.user as any).role !== "admin") {
+  if (!session?.user || !(await isAdmin())) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 

@@ -15,7 +15,7 @@ export async function GET(req: NextRequest) {
   try {
     await connectDB()
 
-    const includeInactive = req.nextUrl.searchParams.get("all") === "true"
+    const includeInactive = req.nextUrl.searchParams.get("all") === "true" && (await isAdmin())
     // Shared with the home page's server render — see lib/home-sections.ts
     const rituals = await getRituals({ includeInactive })
 

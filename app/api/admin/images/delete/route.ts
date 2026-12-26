@@ -9,6 +9,7 @@ import { Ritual } from "@/lib/models/ritual"
 import { getServerSession } from "next-auth"
 import { authOptions } from "@/app/api/auth/[...nextauth]/route"
 import { isBunnyUrl, bunnyPathFromUrl, deleteFromBunny } from "@/lib/bunny"
+import { isAdmin } from "@/lib/admin-check"
 
 const PUBLIC_DIR = path.join(process.cwd(), "public")
 const ALLOWED_LOCAL_FOLDERS = ["arrivals", "blogs", "carousel", "shop-by-concern", "uploads"]
@@ -41,7 +42,7 @@ export async function DELETE(request: NextRequest) {
   try {
     // Auth check
     const session = await getServerSession(authOptions)
-    if (!session?.user || session.user.role !== "admin") {
+    if (!session?.user || !(await isAdmin())) {
       return NextResponse.json({ success: false, error: "Access denied" }, { status: 403 })
     }
 

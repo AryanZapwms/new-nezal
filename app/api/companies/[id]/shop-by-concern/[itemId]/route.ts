@@ -2,8 +2,7 @@ import { connectDB } from "@/lib/db";
 import { Company } from "@/lib/models/company";
 import { Product } from "@/lib/models/product";
 import { NextResponse } from "next/server";
-import { getServerSession } from "next-auth";
-import { authOptions } from "@/app/api/auth/[...nextauth]/route";
+import { isAdmin } from "@/lib/admin-check";
 import mongoose from "mongoose";
 import fs from "fs/promises";
 import path from "path";
@@ -20,9 +19,7 @@ type UpdatePayload = {
 
 export async function PUT(request: Request, { params }: ParamType) {
   try {
-    const session = await getServerSession(authOptions);
-
-    if (!session?.user || session.user.role !== "admin") {
+    if (!(await isAdmin())) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
@@ -113,9 +110,7 @@ export async function PUT(request: Request, { params }: ParamType) {
 
 export async function DELETE(request: Request, { params }: ParamType) {
   try {
-    const session = await getServerSession(authOptions);
-
-    if (!session?.user || session.user.role !== "admin") {
+    if (!(await isAdmin())) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 

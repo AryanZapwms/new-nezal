@@ -11,8 +11,7 @@
 // very first time an admin drags anything.
 
 import { NextResponse } from "next/server"
-import { getServerSession } from "next-auth"
-import { authOptions } from "@/app/api/auth/[...nextauth]/route"
+import { isAdmin } from "@/lib/admin-check"
 import { connectDB } from "@/lib/db"
 import { Product } from "@/lib/models/product"
 // Required for populate() below to resolve these refs correctly
@@ -25,8 +24,7 @@ type ReorderPayload = {
 
 export async function PUT(request: Request) {
   try {
-    const session = await getServerSession(authOptions)
-    if (!session?.user || session.user.role !== "admin") {
+    if (!(await isAdmin())) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
     }
 

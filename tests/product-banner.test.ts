@@ -7,6 +7,7 @@ import { bannerError, parseBannerInput, visibleBanner } from "@/lib/product-bann
 import { isSiteOrHttpsUrl } from "@/lib/safe-url"
 import { Product } from "@/lib/models/product"
 import { Company } from "@/lib/models/company"
+import { User } from "@/lib/models/user"
 import { connectTestDb, disconnectTestDb } from "./setup-db"
 
 vi.mock("next-auth", () => ({ getServerSession: vi.fn() }))
@@ -64,6 +65,8 @@ describe("saving", () => {
   beforeAll(async () => {
     await connectTestDb()
     company = await Company.create({ name: "Fake", slug: "fake" })
+    // isAdmin() reads the role from the database, not from the session
+    await User.create({ name: "Fake Admin", email: "a@fake.test", password: "x", role: "admin" })
   })
   afterAll(disconnectTestDb)
   beforeEach(async () => {

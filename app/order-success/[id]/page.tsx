@@ -47,18 +47,19 @@ export default function OrderSuccessPage() {
   const orderId = params.id as string
   const [orderData, setOrderData] = useState<OrderData | null>(null)
   const [copied, setCopied] = useState(false)
-  const { clearCart } = useCartStore()
   const { clearPendingOrder } = useCheckoutStore()
 
-  // Landing on this page at all means the order succeeded — clear the cart,
-  // unless this is this tab's Shop Now order (lib/store/buy-now-store.ts):
-  // Shop Now buys one item and leaves the saved cart alone. The order id is
-  // kept (only the item is dropped), so this decides the same way however
-  // often it runs (React runs it twice in development).
+  // The cart is not cleared here: the ordered items left it when the order
+  // was placed (app/checkout/page.tsx) or, after paying on CCAvenue, when this
+  // page loaded (components/cart-hydrator.tsx). So reopening this page can't
+  // empty a newer cart. A Shop Now order (lib/store/buy-now-store.ts) only
+  // forgets its own item; the order id is kept, so this decides the same way
+  // however often it runs (React runs it twice in development).
   useEffect(() => {
     const buyNow = useBuyNowStore.getState()
     if (buyNow.orderId && buyNow.orderId === orderId) useBuyNowStore.setState({ items: [] })
-    else clearCart()
+    // A cart saved before carts had ids (cartRef) can't be recognised as ordered
+    else if (!useCartStore.getState().cartRef) useCartStore.getState().clearCart()
     clearPendingOrder()
   }, [])
 

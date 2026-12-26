@@ -99,6 +99,8 @@ beforeEach(async () => {
     User.deleteMany({}),
     FlashSale.deleteMany({}),
   ])
+  // Admin routes look the caller up in the database
+  await User.create({ email: "admin@fake.test", name: "Admin", role: "admin" })
   vi.mocked(getServerSession).mockReset()
   vi.mocked(getServerSession).mockResolvedValue(null)
   vi.mocked(sendEmail).mockClear()

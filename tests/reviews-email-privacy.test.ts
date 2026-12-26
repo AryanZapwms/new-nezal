@@ -128,7 +128,8 @@ describe("admin reviews endpoint keeps emails behind admin auth", () => {
   })
 
   it("returns reviewer emails to admins", async () => {
-    vi.mocked(getServerSession).mockResolvedValue({ user: { id: "admin", role: "admin" } } as any)
+    await User.create({ email: "admin@x.test", name: "Admin", role: "admin" })
+    vi.mocked(getServerSession).mockResolvedValue({ user: { id: "admin", email: "admin@x.test", role: "admin" } } as any)
     const res = await adminReviews.GET(adminRequest())
     expect(res.status).toBe(200)
     const body = await res.json()

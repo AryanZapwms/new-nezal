@@ -24,6 +24,7 @@ import {
   type ShiprocketCheckoutCartItem,
 } from "@/lib/shiprocket-checkout";
 import { getRequestMeta, sendCapiInitiateCheckoutEvent } from "@/lib/meta-capi";
+import { parseCartRef, recordCartCheckout, resolveCartIdentity, setCartTokenCookie } from "@/lib/cart-server";
 
 // crypto.randomUUID() output, or anything similarly shaped
 const META_EVENT_ID_PATTERN = /^[A-Za-z0-9-]{8,64}$/;
@@ -74,7 +75,22 @@ export async function POST(request: NextRequest) {
 
     // Only what the frontend actually needs — not Shiprocket's raw response
     // shape, and definitely not the API secret used to sign the request.
-    return NextResponse.json({ token: result.token, orderId: result.orderId, tracking: { value, contents } });
+    const response = NextResponse.json({ token: result.token, orderId: result.orderId, tracking: { value, contents } });
+
+    // Remember which cart this order comes from, so exactly that cart is
+    // converted when it's confirmed. Only a cart checkout sends cartRef: Shop
+    // Now never touches the cart. Must not stop the checkout if it fails.
+    const cartRef = parseCartRef(body?.cartRef);
+    if (cartRef && result.orderId) {
+      try {
+        const newGuestToken = await recordCartCheckout(await resolveCartIdentity(request), cartRef, String(result.orderId), cartItems);
+        if (newGuestToken) setCartTokenCookie(response, newGuestToken);
+      } catch (error) {
+        console.error("[shiprocket-initiate-checkout] Failed to link the cart to this checkout:", error);
+      }
+    }
+
+    return response;
   } catch (error) {
     if (error instanceof ShiprocketCheckoutValidationError) {
       return NextResponse.json({ error: error.message }, { status: 400 });

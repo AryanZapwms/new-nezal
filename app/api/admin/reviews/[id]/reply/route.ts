@@ -3,6 +3,7 @@ import mongoose from "mongoose"
 import { NextResponse, type NextRequest } from "next/server"
 import { getServerSession } from "next-auth"
 import { authOptions } from "@/app/api/auth/[...nextauth]/route"
+import { isAdmin } from "@/lib/admin-check"
 import { connectDB } from "@/lib/db"
 import { Review } from "@/lib/models/review"
 import "@/lib/models/user"
@@ -37,7 +38,7 @@ export async function POST(
   try {
     const session = await getServerSession(authOptions)
 
-    if (!session?.user || session.user.role !== "admin") {
+    if (!session?.user || !(await isAdmin())) {
       return NextResponse.json(
         { error: "Access denied. Admin privileges required." },
         { status: 403 }

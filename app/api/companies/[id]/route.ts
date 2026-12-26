@@ -1,8 +1,7 @@
 import { connectDB } from "@/lib/db";
 import { Company } from "@/lib/models/company";
 import { type NextRequest, NextResponse } from "next/server";
-import { getServerSession } from "next-auth";
-import { authOptions } from "@/app/api/auth/[...nextauth]/route";
+import { isAdmin } from "@/lib/admin-check";
 
 export async function GET(
   request: NextRequest,
@@ -35,10 +34,8 @@ export async function PUT(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const session = await getServerSession(authOptions);
-
     // ⚠️ SECURITY CHECK: Only admins can update companies
-    if (!session?.user || session.user.role !== "admin") {
+    if (!(await isAdmin())) {
       return NextResponse.json({ error: "Access denied. Admin privileges required." }, { status: 403 });
     }
 
@@ -96,10 +93,8 @@ export async function DELETE(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const session = await getServerSession(authOptions);
-
     // ⚠️ SECURITY CHECK: Only admins can delete companies
-    if (!session?.user || session.user.role !== "admin") {
+    if (!(await isAdmin())) {
       return NextResponse.json({ error: "Access denied. Admin privileges required." }, { status: 403 });
     }
 

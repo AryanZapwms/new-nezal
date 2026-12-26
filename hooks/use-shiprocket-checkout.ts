@@ -14,6 +14,7 @@ import { useCallback, useEffect, useState } from "react"
 import { useRouter } from "next/navigation"
 import { useToast } from "@/hooks/use-toast"
 import type { CartItem } from "@/lib/store/cart-store"
+import { ensureCartRef } from "@/lib/store/cart-sync"
 import { trackInitiateCheckout, type PixelContent } from "@/lib/facebook-pixel"
 
 type HeadlessCheckout = {
@@ -36,6 +37,8 @@ declare global {
 // script fires no event of its own) instead of falling back straight away.
 const SCRIPT_POLL_MS = 250
 const SCRIPT_WAIT_MS = 8000
+
+const CART_SUCCESS_PATH = "/checkout/success"
 
 // Resolves with window.HeadlessCheckout as soon as it exists, or null once
 // timeoutMs has passed without it.
@@ -170,7 +173,7 @@ export function useShiprocketCheckout() {
       event: React.SyntheticEvent,
       cartItems: ShiprocketCheckoutInputItem[],
       fallbackPath: string,
-      successPath = "/checkout/success"
+      successPath = CART_SUCCESS_PATH
     ) => {
       setStarting(true)
 
@@ -200,6 +203,9 @@ export function useShiprocketCheckout() {
             // ?oid=...&ost=SUCCESS) — see app/checkout/success/checkout-success.tsx.
             redirectPath: successPath,
             metaEventId,
+            // A cart checkout says which cart it is, so the order converts
+            // exactly that one (lib/cart-server.ts). Shop Now never does.
+            cartRef: successPath === CART_SUCCESS_PATH ? ensureCartRef() : undefined,
           }),
         }).catch((error) => {
           throw new CheckoutFallbackError("network_error", error instanceof Error ? error.message : String(error))

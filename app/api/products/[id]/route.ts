@@ -2,8 +2,7 @@
 import { connectDB } from "@/lib/db";
 import { Product } from "@/lib/models/product";
 import { type NextRequest, NextResponse } from "next/server";
-import { getServerSession } from "next-auth";
-import { authOptions } from "@/app/api/auth/[...nextauth]/route";
+import { isAdmin } from "@/lib/admin-check";
 import "@/lib/models/category";
 import "@/lib/models/collection";
 import { getProductDetail } from "@/lib/product-detail";
@@ -63,9 +62,7 @@ export async function PATCH(
 ) {
   try {
     const { id } = await context.params;
-    const session = await getServerSession(authOptions);
-
-    if (!session?.user || session.user.role !== "admin") {
+    if (!(await isAdmin())) {
       return NextResponse.json(
         { error: "Access denied. Admin privileges required." },
         { status: 403 }
@@ -116,9 +113,7 @@ export async function PUT(
 ) {
   try {
     const { id } = await context.params;
-    const session = await getServerSession(authOptions);
-
-    if (!session?.user || session.user.role !== "admin") {
+    if (!(await isAdmin())) {
       return NextResponse.json(
         { error: "Access denied. Admin privileges required." },
         { status: 403 }
@@ -307,9 +302,7 @@ export async function DELETE(
 ) {
   try {
     const { id } = await context.params;
-    const session = await getServerSession(authOptions);
-
-    if (!session?.user || session.user.role !== "admin") {
+    if (!(await isAdmin())) {
       return NextResponse.json(
         { error: "Access denied. Admin privileges required." },
         { status: 403 }

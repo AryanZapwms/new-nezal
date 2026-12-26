@@ -2,15 +2,14 @@
 import { connectDB } from "@/lib/db";
 import { Company } from "@/lib/models/company";
 import { type NextRequest, NextResponse } from "next/server";
-import { getServerSession } from "next-auth";
-import { authOptions } from "@/app/api/auth/[...nextauth]/route";
+import { isAdmin } from "@/lib/admin-check";
 
 export async function GET(request: NextRequest) {
   try {
     await connectDB();
 
     const { searchParams } = new URL(request.url);
-    const all = searchParams.get("all") === "true";
+    const all = searchParams.get("all") === "true" && (await isAdmin());
 
     const query = all ? {} : { isActive: true };
     const companies = await Company.find(query).sort({ position: 1, name: 1 });
@@ -27,10 +26,8 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: Request) {
   try {
-    const session = await getServerSession(authOptions);
-
     // ⚠️ SECURITY CHECK: Only admins can create companies
-    if (!session?.user || session.user.role !== "admin") {
+    if (!(await isAdmin())) {
       return NextResponse.json({ error: "Access denied. Admin privileges required." }, { status: 403 });
     }
 
