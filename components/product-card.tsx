@@ -397,21 +397,18 @@ export default function ProductCard({
             </div>
           )}
 
-          {/* PRODUCT TAG — top-right, just below the wishlist heart (32px below
-              640px, 48px from sm: up), so it never covers the heart */}
-          <ProductTagLabel
-            tag={tag}
-            size="card"
-            className="absolute right-2 top-[44px] z-20 max-w-[calc(100%-1rem)] sm:right-3 sm:top-16 sm:max-w-[calc(100%-1.5rem)]"
-          />
-
-          {/* QUALITY / STATUS BADGES — top-left, stacked, max 2 */}
-          {visibleBadges.length > 0 && (
+          {/* PRODUCT TAG, then QUALITY / STATUS BADGES (max 2) — top-left, stacked.
+              The column stops short of the wishlist heart top-right (32px wide
+              below 640px, 48px from sm: up), so a long tag wraps instead of
+              covering it. Below the Flash Sale ribbon when there is one. */}
+          {(tag || visibleBadges.length > 0) && (
             <div
-              className={`absolute left-3 z-20 flex flex-col gap-1.5 ${
-                flashSale ? "top-12" : "top-3"
+              className={`pointer-events-none absolute left-2 z-20 flex max-w-[calc(100%-3.5rem)] flex-col items-start gap-1.5 sm:left-2.5 sm:max-w-[calc(100%-4.625rem)] ${
+                flashSale ? "top-[68px]" : "top-2 sm:top-3"
               }`}
+              data-card-top-left
             >
+              <ProductTagLabel tag={tag} size="card" wrap />
               {visibleBadges.map((badge) => {
                 const cfg = BADGE_CONFIG[badge];
                 const Icon = cfg.icon;

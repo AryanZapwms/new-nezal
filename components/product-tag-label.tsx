@@ -1,7 +1,7 @@
 // components/product-tag-label.tsx
 //
-// The flat product tag shown in the top-right corner of a product image —
-// on the product page, on every product card and in the admin preview.
+// The flat product tag shown in a corner of a product image: top-left on
+// product cards, top-right on the product page and in the admin preview.
 // Labels, colours and the Automatic rule live in lib/product-tags.ts.
 import { Crown, Gem, Heart, HeartHandshake, ShieldCheck, Sparkles, Star, ThumbsUp, TrendingUp } from "lucide-react"
 import type { ResolvedTag, TagIcon } from "@/lib/product-tags"
@@ -25,9 +25,12 @@ interface ProductTagLabelProps {
   size?: "card" | "page"
   /** Positioning classes from the caller, e.g. "absolute right-2 top-2 z-20" */
   className?: string
+  /** Wrap onto more lines instead of cutting the label short (product
+   *  cards, where the tag shares the top edge with the heart or discount). */
+  wrap?: boolean
 }
 
-export function ProductTagLabel({ tag, size = "card", className = "" }: ProductTagLabelProps) {
+export function ProductTagLabel({ tag, size = "card", className = "", wrap = false }: ProductTagLabelProps) {
   if (!tag) return null
   const Icon = ICONS[tag.style.icon]
   // Card size stays compact at every width: the narrowest cards (4 columns
@@ -40,11 +43,11 @@ export function ProductTagLabel({ tag, size = "card", className = "" }: ProductT
   return (
     <span
       data-product-tag={tag.label}
-      className={`pointer-events-none inline-flex max-w-full items-center whitespace-nowrap font-bold leading-none shadow-md ${sizing} ${className}`}
+      className={`pointer-events-none inline-flex max-w-full items-center font-bold shadow-md ${wrap ? "leading-tight" : "whitespace-nowrap leading-none"} ${sizing} ${className}`}
       style={{ backgroundColor: tag.style.bg, color: tag.style.fg }}
     >
       <Icon className={`${iconSize} flex-shrink-0`} aria-hidden="true" />
-      <span className="truncate">{tag.label}</span>
+      <span className={wrap ? "line-clamp-3 break-words" : "truncate"}>{tag.label}</span>
     </span>
   )
 }
