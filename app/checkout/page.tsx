@@ -1,7 +1,7 @@
 // app/checkout/page.tsx
 "use client"
 
-import { useEffect, useState, Suspense } from "react"
+import { useEffect, useRef, useState, Suspense } from "react"
 import { useRouter, useSearchParams } from "next/navigation"
 import { useSession } from "next-auth/react"
 import { useCartStore } from "@/lib/store/cart-store"
@@ -17,6 +17,18 @@ import { useCheckoutStore } from "@/lib/store/checkout-store"
 import { useCartHydrated } from "@/hooks/use-cart-hydrated"
 import { useLiveCartPrices, cartItemKey } from "@/hooks/use-live-cart-prices"
 import { PriceUpdatedNote } from "@/components/price-updated-note"
+import { TotalChangedDialog } from "@/components/total-changed-dialog"
+import {
+  codChargeFor,
+  isDeliveryFree,
+  NOT_SERVICEABLE,
+  offeredPaymentMethods,
+  RATE_UNAVAILABLE,
+  roundMoney,
+  usesCourierCodCharge,
+  type CheckoutSettings,
+} from "@/lib/checkout-math"
+import type { ShownQuote } from "@/lib/checkout-quote"
 
 
 declare global {
@@ -25,17 +37,11 @@ declare global {
   }
 }
 
-interface PaymentSettings {
-  enableCOD: boolean
-  enableRazorpay: boolean
-  enableCCAvenue?: boolean
-  freeShippingEnabled?: boolean
-  freeShippingThreshold?: number
-  codFeeEnabled?: boolean
-  codFeeType?: "flat" | "percentage"
-  codFeeValue?: number
-  codFeeMin?: number
-  useRealTimeCodCharge?: boolean 
+// What the order is placed at: the total the customer has seen
+interface AgreedTotal {
+  total: number
+  couponCode: string
+  deliveryToken: string | null
 }
 
 // ===== Loader components (unchanged) =====
@@ -129,7 +135,7 @@ function CheckoutPageInner() {
   const finishOrder = (orderId: string) => (isBuyNow ? buyNow.setOrderId(orderId) : cart.removeOrdered(toCartLines(items)))
   const [isLoading, setIsLoading] = useState(false)
   const [orderId, setOrderId] = useState("")
-  const [paymentSettings, setPaymentSettings] = useState<PaymentSettings | null>(null)
+  const [paymentSettings, setPaymentSettings] = useState<CheckoutSettings | null>(null)
   const [loading, setLoading] = useState(true)
   const [userData, setUserData] = useState<any>(null)
   const [checkoutError, setCheckoutError] = useState<string | null>(null)
@@ -152,14 +158,19 @@ function CheckoutPageInner() {
   } | null>(null)
   const cartHydrated = useCartHydrated()
   // Live prices + GST from the database; changed lines get a "price updated" note
-  const { gstMap, priceChanges } = useLiveCartPrices(isBuyNow ? useBuyNowStore : useCartStore)
+  const { gstMap, priceChanges, checkPrices } = useLiveCartPrices(isBuyNow ? useBuyNowStore : useCartStore)
 
-  const [shippingBreakdown, setShippingBreakdown] = useState<any>(null)
+  // The rate as signed by the server, sent back with the order (lib/delivery-rate.ts)
+  const [deliveryToken, setDeliveryToken] = useState<string | null>(null)
   const [shippingCodCharge, setShippingCodCharge] = useState<number>(0)
   // Tracks whether the /api/shipping-rate fetch for the current pincode has
   // finished (success or failure) — guards against submitting the order
   // while shippingRate/shippingCodCharge are still at their 0/null defaults.
   const [shippingRateResolved, setShippingRateResolved] = useState(false)
+  // Only the latest lookup counts, when the pincode changes during one
+  const rateLookup = useRef(0)
+  // The server's total when it isn't the one on this page, to be confirmed
+  const [totalChange, setTotalChange] = useState<{ quote: ShownQuote; shownTotal: number; address: any; paymentMethod: string } | null>(null)
 
       const totalGST = items.reduce((sum, item) => {
         const rate = gstMap[item.productId]
@@ -229,8 +240,8 @@ function CheckoutPageInner() {
   // Payment settings and profile load in parallel (they used to run one after
   // the other). Each falls back on its own: settings to the defaults, profile
   // to nothing (guests).
+  const readJson = (url: string) => fetch(url).then((res) => (res.ok ? res.json() : null))
   useEffect(() => {
-    const readJson = (url: string) => fetch(url).then((res) => (res.ok ? res.json() : null))
     Promise.allSettled([readJson("/api/admin/payment-settings"), readJson("/api/users/profile")])
       .then(([settings, profile]) => {
         if (settings.status === "rejected") console.error("Error fetching payment settings:", settings.reason)
@@ -258,45 +269,49 @@ function CheckoutPageInner() {
     }
   }, [razorpayEnabled])
 
+const noShippingRate = (message: string) => {
+  setShippingRate(null)
+  setShippingCodCharge(0)
+  setDeliveryToken(null)
+  setShippingError(message)
+}
+
 const fetchShippingRate = async (pincode: string) => {
   if (items.length === 0) return
+  const lookup = ++rateLookup.current
   setShippingLoading(true)
   setShippingError(null)
   setShippingRateResolved(false)
+  let data: any = null
   try {
     const res = await fetch("/api/shipping-rate", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-  pincode,
-  items: items.map((i) => ({
-    productId: i.productId,
-    quantity: i.quantity,
-    selectedSize: i.selectedSize,   // ← add this
-  })),
-  cod: true,
-}),
+        pincode,
+        items: items.map((i) => ({ productId: i.productId, quantity: i.quantity, selectedSize: i.selectedSize })),
+        cod: true,
+      }),
     })
-    const data = await res.json()
-    if (!data.serviceable) {
-      setShippingRate(null)
-      setShippingBreakdown(null)
-      setShippingCodCharge(0)
-      setShippingError(data.error || "This pincode isn't serviceable.")
-    } else {
-      // Use the clean freight charge (no COD baked in) + the same buffer the
-      // backend adds to `rate`, so the base shipping cost is payment-method-agnostic.
-      const buffer = (data.breakdown?.smartOrderFee ?? 0) + (data.breakdown?.rateDriftBuffer ?? 0)
-      setShippingRate(data.freightCharge + buffer)
-      setShippingBreakdown(data.breakdown ?? null)
-      setShippingCodCharge(data.codCharge ?? 0)
-    }
+    data = await res.json()
   } catch {
-    setShippingError("Couldn't fetch shipping rate.")
-  } finally {
-    setShippingLoading(false)
-    setShippingRateResolved(true)
+    // Handled below like any other answer without a rate
   }
+  if (lookup !== rateLookup.current) return
+
+  if (data?.serviceable) {
+    // The delivery charge without any COD charge, plus the same buffer the
+    // server adds, so it doesn't change with the payment method.
+    const buffer = (data.breakdown?.smartOrderFee ?? 0) + (data.breakdown?.rateDriftBuffer ?? 0)
+    setShippingRate(data.freightCharge + buffer)
+    setShippingCodCharge(data.codCharge ?? 0)
+    setDeliveryToken(data.token ?? null)
+  } else {
+    // Never Rs 0 instead: the customer can try again or change the pincode
+    noShippingRate(data?.error || RATE_UNAVAILABLE)
+  }
+  setShippingLoading(false)
+  setShippingRateResolved(true)
 }
 
 useEffect(() => {
@@ -358,80 +373,108 @@ const orderSubtotal = Math.max(0, totalPrice - discountAmount)
 
 // Free shipping is earned on the raw cart subtotal — a coupon applied later
 // doesn't take it away, it's just an extra benefit stacked on top.
-const freeShippingApplied =
-  !!paymentSettings?.freeShippingEnabled &&
-  (paymentSettings?.freeShippingThreshold ?? 0) > 0 &&
-  totalPrice >= (paymentSettings!.freeShippingThreshold as number)
+const freeShippingApplied = isDeliveryFree(paymentSettings, totalPrice)
 
 const shippingCharge = freeShippingApplied ? 0 : (shippingRate ?? 0)
 
-const codSurcharge = (() => {
-  if (selectedPaymentMethod !== "cod" || !paymentSettings?.codFeeEnabled) return 0
+const codSurcharge = codChargeFor(paymentSettings, selectedPaymentMethod, orderSubtotal, shippingCodCharge)
 
-  if (paymentSettings.useRealTimeCodCharge) {
-    return shippingCodCharge // real per-shipment Shiprocket quote
-  }
+// Known to be missing: the order can't be placed until there is a rate
+const rateNeeded = !freeShippingApplied || usesCourierCodCharge(paymentSettings, selectedPaymentMethod)
+const deliveryUnknown = rateNeeded && shippingRateResolved && shippingRate === null
 
-  // existing static admin-configured logic, unchanged
-  if (paymentSettings.codFeeType === "percentage") {
-    const pct = (paymentSettings.codFeeValue ?? 0) / 100
-    const computed = orderSubtotal * pct
-    return Math.max(computed, paymentSettings.codFeeMin ?? 0)
-  }
-  return paymentSettings.codFeeValue ?? 0
-})()
-
-const finalTotal = orderSubtotal + shippingCharge + codSurcharge
+const finalTotal = roundMoney(orderSubtotal + shippingCharge + codSurcharge)
 
 const amountLeftForFreeShipping =
   !!paymentSettings?.freeShippingEnabled && (paymentSettings?.freeShippingThreshold ?? 0) > 0
     ? Math.max(0, (paymentSettings!.freeShippingThreshold as number) - totalPrice)
     : 0
 
-  const handleCheckout = async (shippingAddress: any, paymentMethod: string) => {
+  // An answer from the order or payment API that isn't a yes. True when it has
+  // been dealt with here: the customer confirms another total, or tries the
+  // delivery rate again. Nothing has been ordered or paid in either case.
+  const needsAnswer = (data: any, shownTotal: number, address: any, paymentMethod: string) => {
+    if (data?.quote) {
+      const quote: ShownQuote = data.quote
+      if (quote.delivery) {
+        setShippingRate(quote.delivery.charge)
+        setShippingCodCharge(quote.delivery.codCharge)
+        setDeliveryToken(quote.delivery.token)
+        setShippingError(null)
+      }
+      // Bring the page up to date behind the dialog
+      if (quote.couponError) {
+        removeCoupon()
+        setCouponError(quote.couponError)
+      } else {
+        setCouponData((applied) => applied && { ...applied, discountAmount: quote.discountAmount })
+      }
+      checkPrices()
+      readJson("/api/admin/payment-settings").then((settings) => { if (settings) setPaymentSettings(settings) }).catch(() => {})
+      setTotalChange({ quote, shownTotal, address, paymentMethod })
+    } else if (data?.code === "DELIVERY_RATE_UNAVAILABLE" || data?.code === "NOT_SERVICEABLE") {
+      noShippingRate(data.error)
+      setShippingRateResolved(true)
+    } else {
+      return false
+    }
+    setIsLoading(false)
+    return true
+  }
+
+  const handleCheckout = (shippingAddress: any, paymentMethod: string) => {
     // Guard against submitting before the shipping-rate fetch for this
-    // address has resolved — otherwise shippingCharge/codCharge silently
-    // fall back to their 0/null defaults instead of the real computed values.
+    // address has resolved, or without a rate.
+    if (!/^\d{6}$/.test(shippingAddress.zipCode)) {
+      setCheckoutError("Please enter a valid 6-digit pincode")
+      return Promise.resolve()
+    }
     if (!shippingRateResolved) {
       setCheckoutError("We're still calculating your shipping cost — please wait a moment and click Place Order again.")
-      return
+      return Promise.resolve()
     }
+    if (deliveryUnknown) return Promise.resolve()
+    return placeOrder(shippingAddress, paymentMethod, { total: finalTotal, couponCode, deliveryToken })
+  }
+
+  // Orders at the agreed total. The server works out the total itself and only
+  // goes ahead if it is this one.
+  const placeOrder = async (shippingAddress: any, paymentMethod: string, agreed: AgreedTotal) => {
     setIsLoading(true)
     setCheckoutError(null)
     // A cart checkout from this tab: forget any earlier Shop Now here, so a
     // failed payment brings back the cart, not that item
     if (!isBuyNow) buyNow.clear()
-     trackAddPaymentInfo(finalTotal, items.map((item) => item.productId))
+     trackAddPaymentInfo(agreed.total, items.map((item) => item.productId))
+    const order = {
+      items: items.map((item) => ({
+        product: item.productId,
+        quantity: item.quantity,
+        selectedSize: item.selectedSize,
+      })),
+      shippingAddress,
+      totalAmount: agreed.total,
+      deliveryToken: agreed.deliveryToken || undefined,
+      couponCode: agreed.couponCode || undefined,
+    }
+    // Shop Now: the order isn't linked to (or converting) the saved cart.
+    // cartRef: the cart being ordered, so a late sync can't bring it back
+    // (lib/store/cart-sync.ts)
+    const cartLink = { buyNow: isBuyNow || undefined, cartRef: isBuyNow ? undefined : cart.cartRef }
     try {
 
       if (paymentMethod === "cod") {
   const orderResponse = await fetch("/api/orders", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-  items: items.map((item) => ({
-    product: item.productId,
-    quantity: item.quantity,
-    price: item.discountPrice || item.price,
-    selectedSize: item.selectedSize,
-  })),
-  shippingAddress,
-  totalAmount: finalTotal,
-  shippingAmount: shippingCharge,
-  shippingBreakdown: freeShippingApplied ? null : shippingBreakdown,  // ← add this line
-  codCharge: codSurcharge,
-  couponCode: couponCode || undefined,
-  paymentMethod: "cod",
-  paymentStatus: "pending",
-  // Shop Now: the order isn't linked to (or converting) the saved cart
-  buyNow: isBuyNow || undefined,
-  // The cart being ordered, so a late sync can't bring it back (lib/store/cart-sync.ts)
-  cartRef: isBuyNow ? undefined : cart.cartRef,
-}),
+    body: JSON.stringify({ ...order, ...cartLink, paymentMethod: "cod" }),
   })
 
         const orderData = await orderResponse.json()
-        if (!orderResponse.ok) throw new Error(orderData.error)
+        if (!orderResponse.ok) {
+          if (needsAnswer(orderData, agreed.total, shippingAddress, paymentMethod)) return
+          throw new Error(orderData.error)
+        }
 
         finishOrder(orderData.orderId)
         setIsLoading(false)
@@ -443,26 +486,14 @@ const amountLeftForFreeShipping =
         const orderResponse = await fetch("/api/orders", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            items: items.map((item) => ({
-              product: item.productId,
-              quantity: item.quantity,
-              price: item.discountPrice || item.price,
-              selectedSize: item.selectedSize,
-            })),
-            shippingAddress,
-            totalAmount: finalTotal,
-            shippingAmount: shippingCharge,
-            couponCode: couponCode || undefined,
-            paymentMethod: "ccavenue",
-            paymentStatus: "pending",
-            buyNow: isBuyNow || undefined,
-            cartRef: isBuyNow ? undefined : cart.cartRef,
-          }),
+          body: JSON.stringify({ ...order, ...cartLink, paymentMethod: "ccavenue" }),
         })
 
         const orderData = await orderResponse.json()
-        if (!orderResponse.ok) throw new Error(orderData.error || "Failed to create order")
+        if (!orderResponse.ok) {
+          if (needsAnswer(orderData, agreed.total, shippingAddress, paymentMethod)) return
+          throw new Error(orderData.error || "Failed to create order")
+        }
 
           setPendingOrder({ orderId: orderData.orderId, createdAt: Date.now() })
           // Before leaving for CCAvenue, so /order-success (or a failed
@@ -474,7 +505,6 @@ const amountLeftForFreeShipping =
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             orderId: orderData.orderId,
-            amount: finalTotal,
             billingName: shippingAddress.name,
             billingEmail: shippingAddress.email || session?.user?.email,
             billingPhone: shippingAddress.phone,
@@ -515,11 +545,14 @@ const amountLeftForFreeShipping =
         const razorpayResponse = await fetch("/api/razorpay/create-order", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ amount: finalTotal }),
+          body: JSON.stringify(order),
         })
 
         const razorpayOrder = await razorpayResponse.json()
-        if (!razorpayResponse.ok) throw new Error(razorpayOrder.error || "Failed to create Razorpay order")
+        if (!razorpayResponse.ok) {
+          if (needsAnswer(razorpayOrder, agreed.total, shippingAddress, paymentMethod)) return
+          throw new Error(razorpayOrder.error || "Failed to create Razorpay order")
+        }
 
         const options = {
           key: process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID,
@@ -537,18 +570,9 @@ const amountLeftForFreeShipping =
                   razorpayOrderId: response.razorpay_order_id,
                   razorpayPaymentId: response.razorpay_payment_id,
                   razorpaySignature: response.razorpay_signature,
-                  items: items.map((item) => ({
-                    product: item.productId,
-                    quantity: item.quantity,
-                    price: item.discountPrice || item.price,
-                    selectedSize: item.selectedSize,
-                  })),
-                  shippingAddress,
-                  totalAmount: finalTotal,
-                  shippingAmount: shippingCharge,
-                  couponCode: couponCode || undefined,
-                  buyNow: isBuyNow || undefined,
-                  cartRef: isBuyNow ? undefined : cart.cartRef,
+                  // The order this payment is for, as signed when it started
+                  checkout: razorpayOrder.checkout,
+                  ...cartLink,
                 }),
               })
 
@@ -568,7 +592,7 @@ const amountLeftForFreeShipping =
             subject: "Payment Verification Failed - Nezal",
             data: {
               customerName: shippingAddress.name || session?.user?.name || "Customer",
-              totalAmount: finalTotal,
+              totalAmount: agreed.total,
               reason: "We couldn't verify your payment. If money was deducted, it will be refunded automatically.",
             },
           }),
@@ -598,7 +622,7 @@ const amountLeftForFreeShipping =
           subject: "Payment Cancelled - Nezal",
           data: {
             customerName: shippingAddress.name || session?.user?.name || "Customer",
-            totalAmount: finalTotal,
+            totalAmount: agreed.total,
             reason: "You cancelled the payment window before completing it.",
           },
         }),
@@ -626,13 +650,16 @@ const amountLeftForFreeShipping =
     }
   }
 
-  const getAvailablePaymentMethods = (): string[] => {
-    if (!paymentSettings) return ["ccavenue", "cod"]
-    const methods: string[] = []
-    if (paymentSettings.enableCCAvenue) methods.push("ccavenue")
-    if (paymentSettings.enableRazorpay) methods.push("razorpay")
-    if (paymentSettings.enableCOD) methods.push("cod")
-    return methods.length > 0 ? methods : ["ccavenue"]
+  // The total was confirmed in the dialog: order at exactly that one
+  const confirmTotal = () => {
+    if (!totalChange) return
+    const { quote, address, paymentMethod } = totalChange
+    setTotalChange(null)
+    void placeOrder(address, paymentMethod, {
+      total: quote.total,
+      couponCode: quote.couponCode ?? "",
+      deliveryToken: quote.delivery?.token ?? deliveryToken,
+    })
   }
 
   // ===== Loading states =====
@@ -644,7 +671,7 @@ const amountLeftForFreeShipping =
   // in a new tab, or already ordered): say so instead of showing the cart
   const buyNowMissing = isBuyNow && items.length === 0
 
-  const availablePaymentMethods = getAvailablePaymentMethods()
+  const availablePaymentMethods = offeredPaymentMethods(paymentSettings)
 
   return (
     <main className="min-h-screen bg-[--color-bg-page] ">
@@ -713,6 +740,11 @@ const amountLeftForFreeShipping =
               }}
               isSubmitting={isLoading}
               shippingReady={shippingRateResolved || !currentPincode}
+              deliveryProblem={
+                deliveryUnknown && currentPincode
+                  ? { message: shippingError || RATE_UNAVAILABLE, onRetry: () => fetchShippingRate(currentPincode) }
+                  : null
+              }
             />
             )}
           </div>
@@ -931,10 +963,10 @@ const amountLeftForFreeShipping =
     ) : shippingRate !== null ? (
       <span className="font-medium text-[#2d8116]">₹{shippingRate.toFixed(2)}</span>
     ) : (
-      <span className="text-xs text-[#858585]">Enter pincode to calculate</span>
+      <span className="text-xs text-[#858585]">{deliveryUnknown ? "Not available" : "Enter pincode to calculate"}</span>
     )}
   </div>
-  {shippingError && <p className="text-xs text-red-500"><span className="border">+</span>{shippingError}</p>}
+  {shippingError && (rateNeeded || shippingError === NOT_SERVICEABLE) && <p className="text-xs text-red-500">{shippingError}</p>}
 
 {selectedPaymentMethod === "cod" && codSurcharge > 0 && (
   <div className="flex justify-between items-center text-sm">
@@ -976,6 +1008,14 @@ const amountLeftForFreeShipping =
         </div>
         )}
       </div>
+
+      <TotalChangedDialog
+        quote={totalChange?.quote ?? null}
+        shownTotal={totalChange?.shownTotal ?? 0}
+        payOnline={totalChange?.paymentMethod !== "cod"}
+        onConfirm={confirmTotal}
+        onCancel={() => setTotalChange(null)}
+      />
 
       {isLoading && <FullPageLoader message="Redirecting to payment..." />}
     </main>

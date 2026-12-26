@@ -12,12 +12,12 @@
 // Throwaway in-memory database and fake products only; nothing is sent.
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from "vitest"
 import mongoose from "mongoose"
-import crypto from "crypto"
 import { NextRequest } from "next/server"
 import { connectTestDb, disconnectTestDb } from "./setup-db"
 
 process.env.RAZORPAY_KEY_ID = "fake-key-id"
 process.env.RAZORPAY_KEY_SECRET = "fake-key-secret"
+process.env.NEXTAUTH_SECRET = "fake-secret"
 
 vi.mock("next-auth", () => ({ getServerSession: vi.fn() }))
 vi.mock("@/app/api/auth/[...nextauth]/route", () => ({ authOptions: {} }))
@@ -39,14 +39,16 @@ vi.mock("@/lib/meta-capi", () => ({
   sendCapiInitiateCheckoutEvent: vi.fn().mockResolvedValue(undefined),
 }))
 const razorpayOrdersFetch = vi.fn()
+const razorpayOrdersCreate = vi.fn()
 vi.mock("razorpay", () => {
   class MockRazorpay {
-    orders = { fetch: razorpayOrdersFetch }
+    orders = { fetch: razorpayOrdersFetch, create: razorpayOrdersCreate }
   }
   return { default: MockRazorpay }
 })
 
 import { getServerSession } from "next-auth"
+import { useFreeDelivery } from "./checkout-helpers"
 import { sendEmail } from "@/lib/email"
 import { Product } from "@/lib/models/product"
 import { Order } from "@/lib/models/order"
@@ -73,16 +75,17 @@ let productsPOST: typeof import("@/app/api/products/route").POST
 let productPUT: typeof import("@/app/api/products/[id]/route").PUT
 let ordersPOST: typeof import("@/app/api/orders/route").POST
 let initiatePOST: typeof import("@/app/api/shiprocket/initiate-checkout/route").POST
-let razorpayVerifyPOST: typeof import("@/app/api/razorpay/verify-payment/route").POST
+let razorpayCreatePOST: typeof import("@/app/api/razorpay/create-order/route").POST
 
 beforeAll(async () => {
   await connectTestDb()
+  await useFreeDelivery()
   await Order.init()
   ;({ POST: productsPOST } = await import("@/app/api/products/route"))
   ;({ PUT: productPUT } = await import("@/app/api/products/[id]/route"))
   ;({ POST: ordersPOST } = await import("@/app/api/orders/route"))
   ;({ POST: initiatePOST } = await import("@/app/api/shiprocket/initiate-checkout/route"))
-  ;({ POST: razorpayVerifyPOST } = await import("@/app/api/razorpay/verify-payment/route"))
+  ;({ POST: razorpayCreatePOST } = await import("@/app/api/razorpay/create-order/route"))
 })
 
 afterAll(async () => {
@@ -106,6 +109,7 @@ beforeEach(async () => {
   vi.mocked(sendEmail).mockClear()
   vi.mocked(notifyProductWebhook).mockClear()
   razorpayOrdersFetch.mockReset()
+  razorpayOrdersCreate.mockReset()
   process.env.SHIPROCKET_CHECKOUT_API_KEY = "fake-checkout-key"
   process.env.SHIPROCKET_CHECKOUT_API_SECRET = "fake-checkout-secret"
   // Nothing leaves the test: every outside call is answered here
@@ -532,7 +536,7 @@ describe("the same pack price everywhere, during and after a flash sale", () => 
           items: [{ product: String(product._id), quantity: 1, selectedSize: sizeRef(pack) }],
           shippingAddress: shippingAddress(),
           paymentMethod: "cod",
-          shippingAmount: 0,
+          totalAmount: 540,
         })
       )
       expect(orderRes.status).toBe(201)
@@ -636,7 +640,7 @@ describe("hidden sizes and packs can't be bought", () => {
           items: [{ product: String(product._id), quantity: 1, selectedSize: { ...hiddenPack, unit: "ml", quantity: 900, price: 900, discountPrice: 765 } }],
           shippingAddress: shippingAddress(),
           paymentMethod,
-          shippingAmount: 0,
+          totalAmount: 765,
         })
       )
       expect(res.status).toBe(400)
@@ -645,22 +649,18 @@ describe("hidden sizes and packs can't be bought", () => {
     expect(await Order.countDocuments()).toBe(0)
   })
 
-  it("Razorpay verify refuses them", async () => {
+  it("a Razorpay payment can't be started for them", async () => {
     const product = await makeProduct()
-    razorpayOrdersFetch.mockResolvedValue({ amount: 76500 })
-    const signature = crypto.createHmac("sha256", "fake-key-secret").update("order_fake|pay_fake").digest("hex")
-    const res = await razorpayVerifyPOST(
-      jsonRequest("/api/razorpay/verify-payment", "POST", {
-        razorpayOrderId: "order_fake",
-        razorpayPaymentId: "pay_fake",
-        razorpaySignature: signature,
+    const res = await razorpayCreatePOST(
+      jsonRequest("/api/razorpay/create-order", "POST", {
         items: [{ product: String(product._id), quantity: 1, selectedSize: { ...hiddenPack, unit: "ml", quantity: 900 } }],
         shippingAddress: shippingAddress(),
         totalAmount: 765,
-        shippingAmount: 0,
       })
     )
     expect(res.status).toBe(400)
+    expect((await res.json()).error).toContain("no longer available")
+    expect(razorpayOrdersCreate).not.toHaveBeenCalled()
     expect(await Order.countDocuments()).toBe(0)
   })
 

@@ -31,6 +31,7 @@ vi.mock("@/lib/meta-capi", () => ({
 vi.mock("@/lib/syncUserContact", () => ({ syncUserContactFromOrder: vi.fn().mockResolvedValue(undefined) }))
 
 import { getServerSession } from "next-auth"
+import { postConfirmed, useFreeDelivery } from "./checkout-helpers"
 import { sendEmail } from "@/lib/email"
 import { getShiprocketOrderStatus } from "@/lib/shiprocket"
 import { COD_ORDER_FILTER, codStateFilter, codStateOf, isCodOrder, newCodTracking } from "@/lib/cod-status"
@@ -55,6 +56,7 @@ const today = () => indiaDay(new Date())
 beforeAll(async () => {
   vi.stubEnv("SHIPROCKET_WEBHOOK_SECRET", SECRET)
   await connectTestDb()
+  await useFreeDelivery()
   await Order.init()
 })
 afterAll(async () => {
@@ -108,15 +110,12 @@ const params = (order: any) => ({ params: Promise.resolve({ id: String(order._id
 
 describe("placing an order", () => {
   const place = (paymentMethod: string, product: any) =>
-    ordersPOST(new NextRequest("http://localhost/api/orders", {
-      method: "POST",
-      body: JSON.stringify({
-        items: [{ product: String(product._id), quantity: 1 }],
-        shippingAddress: { name: "Fake", email: "guest@nezal.test", phone: "9000000000", street: "1", city: "Mumbai", state: "MH", zipCode: "400001", country: "India" },
-        totalAmount: 0,
-        paymentMethod,
-      }),
-    }))
+    postConfirmed(ordersPOST, "/api/orders", {
+      items: [{ product: String(product._id), quantity: 1 }],
+      shippingAddress: { name: "Fake", email: "guest@nezal.test", phone: "9000000000", street: "1", city: "Mumbai", state: "MH", zipCode: "400001", country: "India" },
+      totalAmount: 0,
+      paymentMethod,
+    })
   const product = () => Product.create({ name: "Fake", slug: "fake", price: 300, sku: "F1", stock: 50, numericId: 42, company: new mongoose.Types.ObjectId() })
 
   it("starts our own COD orders at To collect, and leaves prepaid ones alone", async () => {

@@ -11,12 +11,12 @@
 
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from "vitest"
 import mongoose from "mongoose"
-import crypto from "crypto"
 import { NextRequest } from "next/server"
 import { connectTestDb, disconnectTestDb } from "./setup-db"
 
 process.env.RAZORPAY_KEY_ID = "fake-key-id"
 process.env.RAZORPAY_KEY_SECRET = "fake-key-secret"
+process.env.NEXTAUTH_SECRET = "fake-secret"
 
 vi.mock("next-auth", () => ({ getServerSession: vi.fn() }))
 vi.mock("@/app/api/auth/[...nextauth]/route", () => ({ authOptions: {} }))
@@ -39,9 +39,10 @@ vi.mock("@/lib/meta-capi", () => ({
   sendCapiInitiateCheckoutEvent: vi.fn().mockResolvedValue(undefined),
 }))
 const razorpayOrdersFetch = vi.fn()
+const razorpayOrdersCreate = vi.fn()
 vi.mock("razorpay", () => {
   class MockRazorpay {
-    orders = { fetch: razorpayOrdersFetch }
+    orders = { fetch: razorpayOrdersFetch, create: razorpayOrdersCreate }
   }
   return { default: MockRazorpay }
 })
@@ -57,6 +58,7 @@ vi.mock("next/server", async (importOriginal) => ({
 }))
 
 import { getServerSession } from "next-auth"
+import { razorpayAnswer, useFreeDelivery } from "./checkout-helpers"
 import { Product } from "@/lib/models/product"
 import { Order } from "@/lib/models/order"
 import { Cart } from "@/lib/models/cart"
@@ -64,14 +66,17 @@ import { User } from "@/lib/models/user"
 import { CART_TOKEN_COOKIE } from "@/lib/cart-server"
 
 let ordersPOST: typeof import("@/app/api/orders/route").POST
+let razorpayCreatePOST: typeof import("@/app/api/razorpay/create-order/route").POST
 let razorpayVerifyPOST: typeof import("@/app/api/razorpay/verify-payment/route").POST
 let initiatePOST: typeof import("@/app/api/shiprocket/initiate-checkout/route").POST
 let renderCheckoutSuccess: typeof import("@/app/checkout/success/checkout-success").renderCheckoutSuccess
 
 beforeAll(async () => {
   await connectTestDb()
+  await useFreeDelivery()
   await Promise.all([Order.init(), Cart.init()])
   ;({ POST: ordersPOST } = await import("@/app/api/orders/route"))
+  ;({ POST: razorpayCreatePOST } = await import("@/app/api/razorpay/create-order/route"))
   ;({ POST: razorpayVerifyPOST } = await import("@/app/api/razorpay/verify-payment/route"))
   ;({ POST: initiatePOST } = await import("@/app/api/shiprocket/initiate-checkout/route"))
   ;({ renderCheckoutSuccess } = await import("@/app/checkout/success/checkout-success"))
@@ -89,6 +94,7 @@ beforeEach(async () => {
   vi.mocked(getServerSession).mockReset()
   vi.mocked(getServerSession).mockResolvedValue(null)
   razorpayOrdersFetch.mockReset()
+  razorpayOrdersCreate.mockReset().mockImplementation(async (options: any) => ({ id: "order_fake", ...options }))
   process.env.SHIPROCKET_CHECKOUT_API_KEY = "fake-checkout-key"
   process.env.SHIPROCKET_CHECKOUT_API_SECRET = "fake-checkout-secret"
   fetchMock = vi.fn(async (url: string) => {
@@ -186,7 +192,7 @@ describe("our order route: Shop Now leaves the saved cart alone", () => {
         items: [{ product: String(product._id), quantity: 2, selectedSize: sizeRef(pack) }],
         shippingAddress: shippingAddress(),
         paymentMethod: "cod",
-        shippingAmount: 0,
+        totalAmount: 1080,
       }
       const res = await ordersPOST(jsonRequest("/api/orders", { ...body, buyNow: true }, `${CART_TOKEN_COOKIE}=${GUEST_TOKEN}`))
       expect(res.status).toBe(201)
@@ -220,7 +226,7 @@ describe("our order route: Shop Now leaves the saved cart alone", () => {
         items: [{ product: String(product._id), quantity: 1, selectedSize: sizeRef(single) }],
         shippingAddress: shippingAddress(),
         paymentMethod: "ccavenue",
-        shippingAmount: 0,
+        totalAmount: 300,
         buyNow: true,
       })
     )
@@ -240,7 +246,7 @@ describe("our order route: Shop Now leaves the saved cart alone", () => {
         items: [{ product: String(product._id), quantity: 1, selectedSize: sizeRef(single) }],
         shippingAddress: shippingAddress(),
         paymentMethod: "cod",
-        shippingAmount: 0,
+        totalAmount: 300,
         buyNow: "true",
       })
     )
@@ -250,17 +256,17 @@ describe("our order route: Shop Now leaves the saved cart alone", () => {
 })
 
 describe("Razorpay verify: Shop Now leaves the saved cart alone", () => {
-  const signature = crypto.createHmac("sha256", "fake-key-secret").update("order_fake|pay_fake").digest("hex")
-  const verifyBody = (productId: string, extra = {}) => ({
-    razorpayOrderId: "order_fake",
-    razorpayPaymentId: "pay_fake",
-    razorpaySignature: signature,
-    items: [{ product: productId, quantity: 1, selectedSize: sizeRef(pack) }],
-    shippingAddress: shippingAddress(),
-    totalAmount: 540,
-    shippingAmount: 0,
-    ...extra,
-  })
+  const verifyBody = async (productId: string, extra = {}) => {
+    const started = await razorpayCreatePOST(
+      jsonRequest("/api/razorpay/create-order", {
+        items: [{ product: productId, quantity: 1, selectedSize: sizeRef(pack) }],
+        shippingAddress: shippingAddress(),
+        totalAmount: 540,
+      })
+    )
+    expect(started.status).toBe(200)
+    return { ...razorpayAnswer("order_fake", "pay_fake"), checkout: (await started.json()).checkout, ...extra }
+  }
 
   it("with buyNow: paid order created, cart untouched", async () => {
     const product = await makeProduct()
@@ -268,7 +274,7 @@ describe("Razorpay verify: Shop Now leaves the saved cart alone", () => {
     const cart = await savedCart({ user: user._id }, product._id)
     const before = await cartSnapshot(cart._id)
     razorpayOrdersFetch.mockResolvedValue({ amount: 54000 })
-    const res = await razorpayVerifyPOST(jsonRequest("/api/razorpay/verify-payment", verifyBody(String(product._id), { buyNow: true })))
+    const res = await razorpayVerifyPOST(jsonRequest("/api/razorpay/verify-payment", await verifyBody(String(product._id), { buyNow: true })))
     expect(res.status).toBe(200)
     const order: any = await Order.findById((await res.json()).orderId).lean()
     expect(order).toMatchObject({ paymentStatus: "completed", orderStatus: "processing", totalAmount: 540, cartId: null })
@@ -280,7 +286,7 @@ describe("Razorpay verify: Shop Now leaves the saved cart alone", () => {
     const user = await signIn()
     const cart = await savedCart({ user: user._id }, product._id)
     razorpayOrdersFetch.mockResolvedValue({ amount: 54000 })
-    const res = await razorpayVerifyPOST(jsonRequest("/api/razorpay/verify-payment", verifyBody(String(product._id))))
+    const res = await razorpayVerifyPOST(jsonRequest("/api/razorpay/verify-payment", await verifyBody(String(product._id))))
     expect(res.status).toBe(200)
     const order: any = await Order.findById((await res.json()).orderId).lean()
     expect(order).toMatchObject({ paymentStatus: "completed", totalAmount: 540 })
@@ -370,7 +376,7 @@ describe("Shop Now's single item is still checked", () => {
         items: [{ product: String(product._id), quantity: 1, selectedSize: sizeRef(hiddenPack) }],
         shippingAddress: shippingAddress(),
         paymentMethod: "cod",
-        shippingAmount: 0,
+        totalAmount: 765,
         buyNow: true,
       })
     )

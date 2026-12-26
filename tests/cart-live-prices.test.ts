@@ -11,6 +11,7 @@ import { Order } from "@/lib/models/order"
 import { FlashSale } from "@/lib/models/flashsale"
 import type { CartItem } from "@/lib/store/cart-store"
 import { repriceCartItems, cartItemKey } from "@/lib/cart-live-prices"
+import { postConfirmed, useFreeDelivery } from "./checkout-helpers"
 import { connectTestDb, disconnectTestDb } from "./setup-db"
 
 // /api/products imports the NextAuth route handler, so the default export is needed too
@@ -42,6 +43,7 @@ let staleCart: CartItem[]
 
 beforeAll(async () => {
   await connectTestDb()
+  await useFreeDelivery()
 
   plain = await Product.create({ name: "Plain", slug: "plain", sku: "P", price: 500, company, stock: 20 })
   onSale = await Product.create({ name: "On Sale", slug: "on-sale", sku: "S", price: 400, salePercentage: 20, company, stock: 20 })
@@ -85,19 +87,15 @@ async function liveProducts(ids: string[]) {
 
 async function placeCodOrder(items: CartItem[]) {
   const { POST } = await import("@/app/api/orders/route")
-  const res = await POST(new NextRequest("http://localhost/api/orders", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      items: items.map((i) => ({ product: i.productId, quantity: i.quantity, selectedSize: i.selectedSize })),
-      shippingAddress: {
-        name: "Test", email: "guest@test.com", phone: "9876543210",
-        street: "1 Main St", city: "Mumbai", state: "MH", zipCode: "400001", country: "India",
-      },
-      totalAmount: 0,
-      paymentMethod: "cod",
-    }),
-  }))
+  const res = await postConfirmed(POST, "/api/orders", {
+    items: items.map((i) => ({ product: i.productId, quantity: i.quantity, selectedSize: i.selectedSize })),
+    shippingAddress: {
+      name: "Test", email: "guest@test.com", phone: "9876543210",
+      street: "1 Main St", city: "Mumbai", state: "MH", zipCode: "400001", country: "India",
+    },
+    totalAmount: 0,
+    paymentMethod: "cod",
+  })
   expect(res.status).toBe(201)
   const { orderId } = await res.json()
   return Order.findById(orderId).lean<any>()

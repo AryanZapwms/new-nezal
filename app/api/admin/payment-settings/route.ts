@@ -1,23 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 import { PaymentSettings } from "@/lib/models/payment-settings";
+import { DEFAULT_PAYMENT_SETTINGS } from "@/lib/payment-settings";
 import { connectDB } from "@/lib/db";
 import { User } from "@/lib/models/user";
-
-const DEFAULT_SETTINGS = {
-  enableCOD: true,
-  enableRazorpay: false,
-  enableCCAvenue: true,
-  minCODAmount: 0,
-  maxCODAmount: 100000,
-  freeShippingEnabled: false,
-  freeShippingThreshold: 0,
-  codFeeEnabled: false,
-  codFeeType: "flat",
-  codFeeValue: 0,
-  codFeeMin: 0,
-  useRealTimeCodCharge: false, // ← new
-};
 
 export async function GET(request: NextRequest) {
   try {
@@ -27,7 +13,7 @@ export async function GET(request: NextRequest) {
 
     const settings = await PaymentSettings.findOneAndUpdate(
       {},
-      { $setOnInsert: DEFAULT_SETTINGS },
+      { $setOnInsert: DEFAULT_PAYMENT_SETTINGS },
       { returnDocument: "after", upsert: true, setDefaultsOnInsert: true }
     );
     return NextResponse.json(settings);

@@ -28,6 +28,8 @@ interface CheckoutFormProps {
   }
   isSubmitting?: boolean
   shippingReady?: boolean
+  /** Why the delivery charge isn't known; the order can't be placed until it is */
+  deliveryProblem?: { message: string; onRetry: () => void } | null
 }
 
 const CheckIcon = () => (
@@ -196,6 +198,7 @@ export function CheckoutForm({
   initialData,
   isSubmitting = false,
   shippingReady = true,
+  deliveryProblem = null,
 }: CheckoutFormProps) {
   const {
     address: savedAddress,
@@ -633,9 +636,25 @@ const handleSelectPayment = (method: string) => {
 
         {/* Submit */}
         <div className="space-y-3">
+          {!isSubmitting && shippingReady && deliveryProblem && (
+            <div
+              role="alert"
+              data-delivery-problem
+              className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700"
+            >
+              <span className="min-w-0 flex-1 basis-48">{deliveryProblem.message}</span>
+              <button
+                type="button"
+                onClick={deliveryProblem.onRetry}
+                className="h-9 rounded-lg border border-red-300 bg-white px-3 text-xs font-semibold text-red-700"
+              >
+                Try again
+              </button>
+            </div>
+          )}
           <Button
             type="submit"
-            disabled={isSubmitting || !shippingReady}
+            disabled={isSubmitting || !shippingReady || !!deliveryProblem}
             className="w-full h-14 rounded-2xl bg-(--color-brand-primary) hover:bg-(--color-brand-primary-dark) text-white font-semibold text-[15px] transition-all duration-200 active:scale-[0.99] shadow-lg flex items-center justify-center gap-2 disabled:opacity-70 disabled:cursor-not-allowed"
           >
             {isSubmitting ? (
