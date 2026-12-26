@@ -44,6 +44,11 @@ export interface ResolvedPrice {
   flashSale: FlashSaleInfo | null
 }
 
+/** What a price becomes in a flash sale. */
+export function flashSalePrice(basePrice: number, flashSale: { discountPercent: number }): number {
+  return Math.round(basePrice - (basePrice * flashSale.discountPercent) / 100)
+}
+
 export function resolveCurrentPrice(
   product: PriceableProduct,
   flashSaleMap: Map<string, FlashSaleInfo>,
@@ -60,8 +65,7 @@ export function resolveCurrentPrice(
   const flashSale = flashSaleMap.get(product._id.toString()) ?? null
 
   if (flashSale) {
-    const discountPrice = Math.round(basePrice - (basePrice * flashSale.discountPercent) / 100)
-    return { price: basePrice, discountPrice, flashSale }
+    return { price: basePrice, discountPrice: flashSalePrice(basePrice, flashSale), flashSale }
   }
 
   if (size && size.discountPrice != null) {

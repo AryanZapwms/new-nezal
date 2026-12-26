@@ -19,6 +19,7 @@ import { WishlistButton } from "@/components/wishlist-button";
 import { ProductTagLabel } from "@/components/product-tag-label";
 import { resolveProductTag } from "@/lib/product-tags";
 import { shopperSizes } from "@/lib/product-packs";
+import { flashSalePrice } from "@/lib/pricing";
 
 import {
   Phone,
@@ -218,6 +219,8 @@ export default function ProductCard({
   // percentage-off here and applying it to each size's own price (unless a
   // size already has a more specific manual discount) makes the sale
   // actually apply to every variant, not just size-less products.
+  // A flash sale replaces a size's own discountPrice while it runs, as on the
+  // product page and at checkout (lib/pricing.ts).
   const percentOff =
     salePercentage != null && salePercentage > 0
       ? salePercentage / 100
@@ -226,7 +229,9 @@ export default function ProductCard({
         : 0;
 
   const sizeSalePrice = (s: Size) =>
-    s.discountPrice ?? (percentOff > 0 ? Math.round(s.price * (1 - percentOff)) : undefined);
+    flashSale
+      ? flashSalePrice(s.price, flashSale)
+      : s.discountPrice ?? (percentOff > 0 ? Math.round(s.price * (1 - percentOff)) : undefined);
 
   const cheapestSize =
     sizes.length > 0

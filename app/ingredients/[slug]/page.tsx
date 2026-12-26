@@ -34,6 +34,8 @@ interface Product {
   sizes?: { size: string; unit: string; quantity: number; price: number; discountPrice?: number; stock: number }[]
   stock?: number
   company: { name: string; slug: string }
+  salePercentage?: number | null
+  flashSale?: { saleId: string; saleName: string; discountPercent: number; endsAt: string } | null
 }
 
 /* ─── Skeleton ───────────────────────────────────────────── */
@@ -273,6 +275,7 @@ export default function IngredientPage() {
                 productTag={product.productTag}
                 productTagText={product.productTagText}
                 productTagStyle={product.productTagStyle}
+                flashSale={product.flashSale}
               />
             ))}
           </div>
