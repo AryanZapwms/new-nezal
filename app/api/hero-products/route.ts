@@ -5,8 +5,7 @@
 // POST /api/hero-products          -> add a product to the spotlight (admin) — { productId, isActive?, isBestSeller? }
 
 import { NextRequest, NextResponse } from "next/server"
-import { getServerSession } from "next-auth"
-import { authOptions } from "@/app/api/auth/[...nextauth]/route"
+import { isAdmin } from "@/lib/admin-check"
 import { connectDB } from "@/lib/db"
 import { HeroProduct } from "@/lib/models/heroProduct"
 // ── Required even though not queried directly: Mongoose needs these
@@ -22,7 +21,7 @@ export async function GET(req: NextRequest) {
   try {
     await connectDB()
 
-    const includeInactive = req.nextUrl.searchParams.get("all") === "true"
+    const includeInactive = req.nextUrl.searchParams.get("all") === "true" && (await isAdmin())
     // Shared with the home page's server render — see lib/home-sections.ts
     const heroProducts = await getHeroProducts({ includeInactive })
 
@@ -38,8 +37,7 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
-    const session = await getServerSession(authOptions)
-    if (!session?.user || session.user.role !== "admin") {
+    if (!(await isAdmin())) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
     }
 

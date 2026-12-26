@@ -3,8 +3,7 @@ import { Company } from "@/lib/models/company";
 import { Product } from "@/lib/models/product";
 import { getShopByConcern } from "@/lib/home-sections";
 import { NextResponse } from "next/server";
-import { getServerSession } from "next-auth";
-import { authOptions } from "@/app/api/auth/[...nextauth]/route";
+import { isAdmin } from "@/lib/admin-check";
 import mongoose from "mongoose";
 
 type ParamType = { params: Promise<{ id: string }> };
@@ -23,7 +22,7 @@ export async function GET(request: Request, { params }: ParamType) {
 
     const { id } = await params;
     const url = new URL(request.url);
-    const showAll = url.searchParams.get("all") === "true";
+    const showAll = url.searchParams.get("all") === "true" && (await isAdmin());
 
     const company = await Company.findById(id);
 
@@ -47,9 +46,7 @@ export async function GET(request: Request, { params }: ParamType) {
 
 export async function POST(request: Request, { params }: ParamType) {
   try {
-    const session = await getServerSession(authOptions);
-
-    if (!session?.user || session.user.role !== "admin") {
+    if (!(await isAdmin())) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 

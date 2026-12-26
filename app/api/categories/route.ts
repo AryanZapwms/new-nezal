@@ -7,6 +7,7 @@ import { User } from "@/lib/models/user";
 import { NextResponse, type NextRequest } from "next/server";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/app/api/auth/[...nextauth]/route";
+import { isAdmin } from "@/lib/admin-check";
 
 export async function GET(request: NextRequest) {
   try {
@@ -14,11 +15,11 @@ export async function GET(request: NextRequest) {
 
     const { searchParams } = new URL(request.url);
     const company = searchParams.get("company");
-    const all = searchParams.get("all");
+    const all = searchParams.get("all") === "true" && (await isAdmin());
     const flat = searchParams.get("flat") === "true";
 
     // Shared with the server-rendered category page — see lib/product-listing.ts
-    const categories = await findCategories({ company, all: all === "true" });
+    const categories = await findCategories({ company, all });
 
     if (flat) {
       return NextResponse.json(categories);

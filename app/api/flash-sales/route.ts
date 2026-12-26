@@ -7,12 +7,13 @@
 import { NextRequest, NextResponse } from "next/server"
 import { connectDB } from "@/lib/db"
 import { FlashSale } from "@/lib/models/flashsale"
+import { isAdmin } from "@/lib/admin-check"
 
 export async function GET(req: NextRequest) {
   try {
     await connectDB()
 
-    const includeAll = req.nextUrl.searchParams.get("all") === "true"
+    const includeAll = req.nextUrl.searchParams.get("all") === "true" && (await isAdmin())
     const now = new Date()
 
     const filter = includeAll
@@ -36,6 +37,9 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
+  if (!(await isAdmin())) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
+  }
   try {
     await connectDB()
     const body = await req.json()

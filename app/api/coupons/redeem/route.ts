@@ -20,8 +20,12 @@
 import { NextRequest, NextResponse } from "next/server"
 import { connectDB } from "@/lib/db"
 import { redeemCoupon } from "@/lib/coupon-server"
+import { isAdmin } from "@/lib/admin-check"
 
 export async function POST(req: NextRequest) {
+  if (!(await isAdmin())) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
+  }
   try {
     await connectDB()
     const { code } = await req.json()
