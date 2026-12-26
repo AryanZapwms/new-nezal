@@ -9,6 +9,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { Badge } from "@/components/ui/badge"
 import { Eye, MapPin, CreditCard, Package, Truck, ExternalLink, Search, ShoppingBag, RefreshCw, Ban, RotateCw, Trash2 } from "lucide-react"
 import { SHIPROCKET_ADDRESS_MAX } from "@/lib/shiprocket-address"
+import { hasShiprocketShipment, shippingLabel } from "@/lib/shipping-label"
 import { COD_LABELS, COD_STATES, codStateOf, type CodState, type CodTracking } from "@/lib/cod-status"
 import { canReceiveCod, CodActionDialog, CodDetails, CodStatusCell, type CodAction } from "@/components/admin/cod-status"
 
@@ -119,13 +120,6 @@ function paymentMethodLabel(method: string | undefined, long = false): string {
   if (method === "ccavenue") return "CCAvenue"
   if (method === SHIPROCKET_CHECKOUT) return "Shiprocket Checkout"
   return "Razorpay"
-}
-
-// Same "has a shipment" rule as app/api/admin/orders/[id]/ship:
-// shiprocket_checkout orders keep Shiprocket's checkout id in
-// shiprocketOrderId, so only shiprocketLogisticsOrderId counts for them.
-function hasShiprocketShipment(order: Order): boolean {
-  return order.paymentMethod === SHIPROCKET_CHECKOUT ? !!order.shiprocketLogisticsOrderId : !!order.shiprocketOrderId
 }
 
 // Shiprocket shipment creation failed (lib/shiprocket.ts records
@@ -565,7 +559,7 @@ const handleCancellationAction = async (orderId: string, action: "approve" | "re
             { label: "Total orders", value: stats.totalOrders, dot: "bg-gray-400", color: "text-gray-900" },
             { label: "Payment completed", value: stats.completed, dot: "bg-emerald-500", color: "text-emerald-700" },
             { label: "Payment pending", value: stats.pending, dot: "bg-amber-500", color: "text-amber-700" },
-            { label: "Shipped", value: stats.shipped, dot: "bg-blue-500", color: "text-blue-700" },
+            { label: "Sent to Shiprocket", value: stats.shipped, dot: "bg-blue-500", color: "text-blue-700" },
             {
   label: "Smart Order + buffer fees",
   value: `₹${stats.feesCollected.toFixed(2)}`,
@@ -821,8 +815,7 @@ const handleCancellationAction = async (orderId: string, action: "approve" | "re
           </Badge>
         )}
         {shipmentFailed(order) ? (
-          // Checked first: a shiprocket_checkout order always has
-          // shiprocketOrderId (its checkout id), so it would show "Shipped" below
+          // Checked first: the reason and Retry matter more than the label below
           <div className="space-y-1 max-w-[220px]">
             <Badge className="bg-red-50 text-red-700 border-red-200 text-xs">Shipment failed</Badge>
             <p className="text-xs text-red-600 line-clamp-2 break-words" title={order.shiprocketError ?? undefined}>
@@ -840,9 +833,11 @@ const handleCancellationAction = async (orderId: string, action: "approve" | "re
               Retry
             </Button>
           </div>
-        ) : order.shiprocketOrderId ? (
+        ) : order.awbCode || hasShiprocketShipment(order) ? (
           <div className="space-y-1">
-            <Badge className="bg-blue-50 text-blue-700 border-blue-100 text-xs">Shipped</Badge>
+            <Badge className={`text-xs whitespace-nowrap ${order.awbCode ? "bg-blue-50 text-blue-700 border-blue-100" : "bg-gray-50 text-gray-700 border-gray-200"}`}>
+              {shippingLabel(order)}
+            </Badge>
             {order.awbCode && <p className="text-xs text-gray-400 font-mono">AWB: {order.awbCode}</p>}
             {order.trackingUrl && (
               <a
@@ -855,10 +850,8 @@ const handleCancellationAction = async (orderId: string, action: "approve" | "re
               </a>
             )}
           </div>
-        ) : order.paymentStatus === "completed" || order.paymentMethod === "cod" ? (
-          <Badge variant="outline" className="text-xs text-gray-500 border-gray-200">Processing…</Badge>
         ) : (
-          <Badge variant="outline" className="text-xs text-gray-500 border-gray-200">Awaiting payment</Badge>
+          <Badge variant="outline" className="text-xs text-gray-500 border-gray-200">{shippingLabel(order)}</Badge>
         )}
       </td>
       <td className="py-3.5 px-3 text-xs text-gray-500 border-gray-300 border">
