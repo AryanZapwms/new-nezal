@@ -862,7 +862,8 @@ const handleCancellationAction = async (orderId: string, action: "approve" | "re
         )}
       </td>
       <td className="py-3.5 px-3 text-xs text-gray-500 border-gray-300 border">
-        {order.paymentMethod === "cod" && (order.codCharge ?? 0) > 0
+        {/* The saved charge, as on the order confirmation page */}
+        {(order.codCharge ?? 0) > 0
           ? `₹${(order.codCharge ?? 0).toFixed(2)}`
           : "—"}
       </td>
@@ -1168,7 +1169,7 @@ const handleCancellationAction = async (orderId: string, action: "approve" | "re
     </div>
   </div>
 )}
-  {selectedOrder.paymentMethod === "cod" && (selectedOrder.codCharge ?? 0) > 0 && (
+  {(selectedOrder.codCharge ?? 0) > 0 && (
     <div className="flex justify-between text-gray-600">
       <span>COD handling charge</span>
       <span>₹{(selectedOrder.codCharge ?? 0).toFixed(2)}</span>
