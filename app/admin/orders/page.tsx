@@ -7,13 +7,15 @@ import { useSession } from "next-auth/react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Badge } from "@/components/ui/badge"
-import { Eye, MapPin, CreditCard, Package, Truck, ExternalLink, Search, ShoppingBag, RefreshCw, Ban, RotateCw, Trash2 } from "lucide-react"
+import { Eye, MapPin, CreditCard, Package, Truck, ExternalLink, Search, ShoppingBag, RefreshCw, Ban, RotateCw, Trash2, Upload, Clock } from "lucide-react"
 import { SHIPROCKET_ADDRESS_MAX } from "@/lib/shiprocket-address"
 import { hasShiprocketShipment, shippingLabel } from "@/lib/shipping-label"
 import { COD_LABELS, COD_STATES, codStateOf, paymentTaken, type CodState, type CodTracking } from "@/lib/cod-status"
 import { OrderReview } from "@/components/admin/order-review"
 import type { ReviewRecord } from "@/lib/order-review"
 import { canReceiveCod, CodActionDialog, CodDetails, CodStatusCell, type CodAction } from "@/components/admin/cod-status"
+import { CodPayoutDialog } from "@/components/admin/cod-payout"
+import { CodUnpaidDialog } from "@/components/admin/cod-unpaid"
 
 interface OrderItem {
   product?: {
@@ -201,6 +203,7 @@ export default function AdminOrdersPage() {
   const [selectedIds, setSelectedIds] = useState<string[]>([])
   const [codAction, setCodAction] = useState<{ action: CodAction; orders: Order[] } | null>(null)
   const [codMessage, setCodMessage] = useState<string | null>(null)
+  const [codDialog, setCodDialog] = useState<"payout" | "unpaid" | null>(null)
   // The newest list request, so a slower earlier one can't replace its result
   const latestFetch = useRef(0)
 
@@ -547,15 +550,23 @@ const handleCancellationAction = async (orderId: string, action: "approve" | "re
               <p className="text-sm text-gray-500 mt-0.5">Track payments, fulfillment, and shipping</p>
             </div>
           </div>
-          <Button
-            variant="outline"
-            size="icon"
-            onClick={fetchOrders}
-            className="border-gray-200 text-gray-500 hover:text-gray-900"
-            title="Refresh"
-          >
-            <RefreshCw className="w-4 h-4" />
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button variant="outline" className="border-gray-200 text-gray-700" onClick={() => setCodDialog("unpaid")}>
+              <Clock className="w-4 h-4" /> Unpaid COD
+            </Button>
+            <Button className="bg-emerald-700 hover:bg-emerald-800" onClick={() => setCodDialog("payout")}>
+              <Upload className="w-4 h-4" /> Upload COD payout
+            </Button>
+            <Button
+              variant="outline"
+              size="icon"
+              onClick={fetchOrders}
+              className="border-gray-200 text-gray-500 hover:text-gray-900"
+              title="Refresh"
+            >
+              <RefreshCw className="w-4 h-4" />
+            </Button>
+          </div>
         </div>
 
         {/* ── Stats row ────────────────────────────────────── */}
@@ -1374,6 +1385,9 @@ const handleCancellationAction = async (orderId: string, action: "approve" | "re
           }}
         />
       )}
+
+      {codDialog === "payout" && <CodPayoutDialog onClose={() => setCodDialog(null)} onChanged={fetchOrders} />}
+      {codDialog === "unpaid" && <CodUnpaidDialog onClose={() => setCodDialog(null)} />}
 
       {cancelTarget && (
   <Dialog open={!!cancelTarget} onOpenChange={(open) => { if (!open) { setCancelTarget(null); setCancelReason("") } }}>

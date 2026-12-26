@@ -28,9 +28,9 @@ const BADGE: Record<CodState, string> = {
   not_set: "bg-gray-50 text-gray-600 border-gray-200",
 }
 
-const formatDay = (value: string | Date) =>
+export const formatDay = (value: string | Date) =>
   new Date(value).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric", timeZone: INDIA_TIME_ZONE })
-const formatTime = (value: string | Date) =>
+export const formatTime = (value: string | Date) =>
   new Date(value).toLocaleString("en-IN", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: INDIA_TIME_ZONE })
 const stateLabel = (state?: string | null) => COD_LABELS[(state || "not_set") as CodState] ?? state
 
@@ -87,6 +87,8 @@ export function CodDetails({ order, onAction }: { order: CodOrder; onAction: (ac
         <p className="mt-2 text-sm text-gray-700 break-words">
           Received on {tracking.receivedOn ? formatDay(tracking.receivedOn) : "N/A"}
           {tracking.reference ? `, reference ${tracking.reference}` : ""}, confirmed by {tracking.receivedBy}
+          {tracking.crfId ? `. Shiprocket payout ${tracking.crfId}: ₹${(tracking.receivedAmount ?? 0).toFixed(2)}` : ""}
+          {tracking.receivedNote ? `. Note: ${tracking.receivedNote}` : ""}
         </p>
       )}
       {!!tracking.history?.length && (
@@ -96,6 +98,8 @@ export function CodDetails({ order, onAction }: { order: CodOrder; onAction: (ac
               {formatTime(entry.at)}: {entry.from ? `${stateLabel(entry.from)} to ` : ""}{stateLabel(entry.to)}, {entry.by}
               {entry.receivedOn ? `, money received ${formatDay(entry.receivedOn)}` : ""}
               {entry.reference ? `, reference ${entry.reference}` : ""}
+              {entry.crfId ? `, payout ${entry.crfId}, ₹${(entry.amount ?? 0).toFixed(2)}` : ""}
+              {entry.note ? `, note: ${entry.note}` : ""}
             </li>
           ))}
         </ul>
