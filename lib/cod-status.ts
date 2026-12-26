@@ -99,6 +99,29 @@ export function codStateFilter(state: CodState) {
   return { $and: [COD_ORDER_FILTER, { "codTracking.status": state === "not_set" ? null : state }] }
 }
 
+/**
+ * Whether we (or the courier) have the customer's money. "unknown" for a
+ * customer's return: they may have paid cash before the delivery was reported.
+ * Use it before telling anyone that no payment was collected.
+ */
+export function paymentTaken(
+  order: CodOrderFields & { orderStatus?: string | null; shippingStatus?: string | null; cancellation?: { type?: string | null } | null }
+): "yes" | "no" | "unknown" {
+  if (order.paymentStatus === "completed" || order.paymentStatus === "refunded") return "yes"
+  if (!isCodOrder(order)) return "no"
+  if (order.codTracking?.status === "collected" || order.codTracking?.status === "received") return "yes"
+  if (order.orderStatus === "delivered" || order.shippingStatus === "delivered") return "yes"
+  return order.cancellation?.type === "return" ? "unknown" : "no"
+}
+
+/** Database filter for COD orders nobody has paid for. Delivered ones are up to the caller. */
+export const UNPAID_COD_FILTER = {
+  $and: [
+    COD_ORDER_FILTER,
+    { paymentStatus: { $nin: ["completed", "refunded"] }, "codTracking.status": { $nin: ["collected", "received"] } },
+  ],
+}
+
 /** The field for a COD order that has just been placed. */
 export function newCodTracking(now = new Date()) {
   return { status: "to_collect" as const, history: [{ from: null, to: "to_collect", at: now, by: "Order placed" }] }

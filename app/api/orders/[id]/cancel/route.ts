@@ -17,6 +17,8 @@ const VALID_REASONS = [
   "Other",
 ]
 
+const SHIPPED = ["shipped", "out_for_delivery", "delivered", "rto_initiated", "rto_delivered"]
+
 export async function POST(request: NextRequest, context: { params: Promise<{ id: string }> }) {
   try {
     const { id } = await context.params
@@ -47,11 +49,40 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
       return NextResponse.json({ error: "A request is already in progress for this order" }, { status: 400 })
     }
 
-    const isShipped =
-      Boolean(order.awbCode) ||
-      ["shipped", "out_for_delivery", "delivered", "rto_initiated", "rto_delivered"].includes(order.shippingStatus)
+    const isShipped = Boolean(order.awbCode) || SHIPPED.includes(order.shippingStatus)
 
     if (!isShipped) {
+      // Saved first, and only if nothing changed since it was read: Shiprocket
+      // reports our own cancel back at once, and must find it already done.
+      const cancelled = await Order.findOneAndUpdate(
+        {
+          _id: order._id,
+          orderStatus: { $ne: "cancelled" },
+          awbCode: { $in: [null, ""] },
+          shippingStatus: { $nin: SHIPPED },
+          "cancellation.status": { $nin: ["requested", "approved", "completed"] },
+        } as any,
+        {
+          $set: {
+            orderStatus: "cancelled",
+            shippingStatus: "cancelled",
+            cancellation: {
+              status: "completed",
+              type: "cancel",
+              reason,
+              note: note || null,
+              requestedAt: new Date(),
+              processedAt: new Date(),
+              adminNote: null,
+            },
+          },
+        } as any,
+        { returnDocument: "after" }
+      )
+      if (!cancelled) {
+        return NextResponse.json({ error: "This order has just changed. Please refresh the page and try again." }, { status: 409 })
+      }
+
       // shiprocketOrderId holds a DIFFERENT Shiprocket product's id (the
       // checkout/fastrr order id) for shiprocket_checkout orders — the real
       // logistics/shipment order lives in shiprocketLogisticsOrderId for
@@ -64,21 +95,8 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
           console.error(`Shiprocket cancel failed for order ${order._id}:`, err)
         }
       }
-      order.orderStatus = "cancelled"
-      order.shippingStatus = "cancelled"
-      order.cancellation = {
-        status: "completed",
-        type: "cancel",
-        reason,
-        note: note || null,
-        requestedAt: new Date(),
-        processedAt: new Date(),
-        adminNote: null,
-      }
-      await order.save()
       await releaseCancelledCod(order._id, "Cancelled by the customer")
-      // Stripped from the response, not the query: this document is saved above
-      return NextResponse.json({ success: true, type: "cancel", order: withoutInternalOrderFields(order.toJSON()) })
+      return NextResponse.json({ success: true, type: "cancel", order: withoutInternalOrderFields(cancelled.toJSON()) })
     }
 
     order.cancellation = {
@@ -91,6 +109,7 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
       adminNote: null,
     }
     await order.save()
+    // Stripped from the response, not the query: this document is saved above
     return NextResponse.json({ success: true, type: "return", order: withoutInternalOrderFields(order.toJSON()) })
   } catch (error) {
     console.error("Error processing cancellation request:", error)

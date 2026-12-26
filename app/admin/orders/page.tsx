@@ -10,7 +10,7 @@ import { Badge } from "@/components/ui/badge"
 import { Eye, MapPin, CreditCard, Package, Truck, ExternalLink, Search, ShoppingBag, RefreshCw, Ban, RotateCw, Trash2 } from "lucide-react"
 import { SHIPROCKET_ADDRESS_MAX } from "@/lib/shiprocket-address"
 import { hasShiprocketShipment, shippingLabel } from "@/lib/shipping-label"
-import { COD_LABELS, COD_STATES, codStateOf, type CodState, type CodTracking } from "@/lib/cod-status"
+import { COD_LABELS, COD_STATES, codStateOf, paymentTaken, type CodState, type CodTracking } from "@/lib/cod-status"
 import { canReceiveCod, CodActionDialog, CodDetails, CodStatusCell, type CodAction } from "@/components/admin/cod-status"
 
 interface OrderItem {
@@ -1331,7 +1331,15 @@ const handleCancellationAction = async (orderId: string, action: "approve" | "re
       </span>
     )}
     {selectedOrder.cancellation.refund.status === "not_applicable" && (
-      <span className="text-gray-500">No refund needed (no payment collected)</span>
+      <span className="text-gray-500">
+        {selectedOrder.paymentStatus === "refunded"
+          ? "Payment marked as refunded"
+          : {
+              yes: "Not refunded automatically. This order was paid, so refund it by hand.",
+              unknown: "Not refunded automatically. Check whether the customer paid.",
+              no: "No refund needed (no payment collected)",
+            }[paymentTaken(selectedOrder)]}
+      </span>
     )}
   </div>
 )}
@@ -1376,8 +1384,6 @@ const handleCancellationAction = async (orderId: string, action: "approve" | "re
   <div className="bg-amber-50 border border-amber-200 text-amber-800 text-xs rounded-lg p-3">
     {cancelTarget.paymentMethod === "ccavenue" ? (
       <>Payment was already collected via CCAvenue. Cancelling will automatically attempt a refund of ₹{cancelTarget.totalAmount.toFixed(2)} to the original payment method.</>
-    ) : cancelTarget.paymentMethod === "cod" ? (
-      <>This is a COD order — no payment was collected, so no refund is needed.</>
     ) : (
       <>Payment was already collected via {paymentMethodLabel(cancelTarget.paymentMethod)}. Cancelling here does <b>not</b> issue a refund automatically — you'll need to refund manually.</>
     )}

@@ -9,13 +9,14 @@ import { NextRequest } from "next/server"
 
 const db = vi.hoisted(() => ({
   orderFindById: vi.fn(),
+  orderFindOneAndUpdate: vi.fn(),
   orderFind: vi.fn(),
   userFindOne: vi.fn(),
 }))
 
 vi.mock("next-auth", () => ({ getServerSession: vi.fn(async () => ({ user: { email: "buyer@example.com" } })) }))
 vi.mock("@/lib/db", () => ({ connectDB: vi.fn(async () => {}) }))
-vi.mock("@/lib/models/order", () => ({ Order: { findById: db.orderFindById, find: db.orderFind } }))
+vi.mock("@/lib/models/order", () => ({ Order: { findById: db.orderFindById, findOneAndUpdate: db.orderFindOneAndUpdate, find: db.orderFind } }))
 vi.mock("@/lib/models/user", () => ({ User: { findOne: db.userFindOne } }))
 vi.mock("@/lib/email", () => ({
   sendEmail: vi.fn(),
@@ -133,8 +134,8 @@ describe("customer order responses leave out admin-only fields", () => {
     ["a return request (already shipped)", { awbCode: "AWB123", shippingStatus: "shipped" }, "return"],
   ])("POST /api/orders/[id]/cancel, %s", async (_label, overrides, type) => {
     const stored = storedOrder(overrides)
-    // A Mongoose document stand-in: the route changes it, save()s it and
-    // serializes it with toJSON()
+    // A Mongoose document stand-in: the route saves it, with save() or a
+    // conditional update, and serializes it with toJSON()
     const doc: any = {
       ...stored,
       save: vi.fn(async () => {}),
@@ -144,6 +145,7 @@ describe("customer order responses leave out admin-only fields", () => {
       },
     }
     db.orderFindById.mockResolvedValue(doc)
+    const update = db.orderFindOneAndUpdate.mockReset().mockImplementation(async (_filter, { $set }) => Object.assign(doc, $set))
 
     const res = await cancelPOST(
       new NextRequest(`http://localhost/api/orders/${ORDER_ID}/cancel`, {
@@ -159,7 +161,7 @@ describe("customer order responses leave out admin-only fields", () => {
     expect(body.order.cancellation.reason).toBe("Changed my mind")
     expectNoInternalFields(body.order)
     // Only the response is stripped: the saved document keeps them
-    expect(doc.save).toHaveBeenCalledOnce()
+    expect(doc.save.mock.calls.length + update.mock.calls.length).toBe(1)
     expect(doc.reviewNotes).toEqual(stored.reviewNotes)
     expect(doc.shiprocketError).toBe(stored.shiprocketError)
   })

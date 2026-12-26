@@ -29,6 +29,7 @@ import {
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog"
 import { Textarea } from "@/components/ui/textarea"
 import { BRAND } from "@/lib/config"
+import { paymentTaken } from "@/lib/cod-status"
 
 const currencyFormatter = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" })
 const numberFormatter = new Intl.NumberFormat("en-IN")
@@ -103,6 +104,8 @@ interface OrderDetail {
   orderStatus?: string
   paymentStatus?: string
   paymentMethod?: string
+  shiprocketPaymentType?: string | null
+  codCharge?: number
   createdAt?: string
   updatedAt?: string
   shippingAddress?: ShippingAddress
@@ -226,6 +229,8 @@ const canRequestCancellation =
         orderStatus: data.orderStatus ?? data.status,
         paymentStatus: data.paymentStatus,
         paymentMethod: data.paymentMethod,
+        shiprocketPaymentType: data.shiprocketPaymentType,
+        codCharge: data.codCharge,
         createdAt: data.createdAt,
         updatedAt: data.updatedAt,
         shippingAddress: data.shippingAddress,
@@ -427,7 +432,15 @@ const canRequestCancellation =
             </p>
           )}
           {order.cancellation.refund.status === "not_applicable" && (
-            <p className="text-sm text-amber-700">No payment was collected on this order, so no refund is due.</p>
+            <p className="text-sm text-amber-700">
+              {order.paymentStatus === "refunded"
+                ? "Your payment for this order has been refunded."
+                : {
+                    yes: "We have your payment for this order. Our team will arrange your refund and contact you if we need any details.",
+                    unknown: "If you have paid for this order, our team will arrange your refund and contact you if we need any details.",
+                    no: "No payment was collected on this order, so no refund is due.",
+                  }[paymentTaken(order)]}
+            </p>
           )}
         </div>
       )}

@@ -5,6 +5,15 @@ import { connectDB } from "@/lib/db"
 import { Order } from "@/lib/models/order"
 import { finalizeOrderCancellation } from "@/lib/orderCancellation"
 
+// Someone else (Shiprocket, another admin or the customer) got there first
+async function changedMeanwhile(id: string) {
+  const now: any = await Order.findById(id).select("orderStatus").lean()
+  return NextResponse.json(
+    { error: now?.orderStatus === "cancelled" ? "Order is already cancelled" : "The order just changed. Refresh and try again." },
+    { status: 409 }
+  )
+}
+
 export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   if (!(await isAdmin())) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
@@ -29,7 +38,7 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
       return NextResponse.json({ error: "Delivered orders can't be cancelled this way" }, { status: 400 })
     }
     order.cancellation = {
-      status: "requested", // finalizeOrderCancellation flips this to "completed"
+      status: "requested", // finalizeOrderCancellation saves it as "completed"
       type: "cancel",
       reason: "Cancelled by admin",
       note: order.cancellation?.note || null,
@@ -37,8 +46,13 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
       processedAt: null,
       adminNote: adminNote || null,
     }
-    await finalizeOrderCancellation(order, { reason: "cancelled by our team", adminNote })
-    return NextResponse.json({ success: true, order })
+    const { cancelled } = await finalizeOrderCancellation(order, {
+      reason: "cancelled by our team",
+      adminNote,
+      onlyIf: { orderStatus: { $ne: "delivered" } },
+    })
+    if (!cancelled) return changedMeanwhile(id)
+    return NextResponse.json({ success: true, order: await Order.findById(id) })
 
   } else if (action === "approve") {
     order.cancellation.status = "approved"
@@ -55,8 +69,9 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
     return NextResponse.json({ success: true, order })
 
   } else if (action === "complete") {
-    await finalizeOrderCancellation(order, { reason: order.cancellation.reason || "return completed", adminNote })
-    return NextResponse.json({ success: true, order })
+    const { cancelled } = await finalizeOrderCancellation(order, { reason: order.cancellation.reason || "return completed", adminNote })
+    if (!cancelled) return changedMeanwhile(id)
+    return NextResponse.json({ success: true, order: await Order.findById(id) })
 
   } else {
     return NextResponse.json({ error: "Invalid action" }, { status: 400 })
