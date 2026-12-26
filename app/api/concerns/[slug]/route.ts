@@ -13,6 +13,7 @@ import { NextRequest, NextResponse } from "next/server"
 import { connectDB } from "@/lib/db"
 import { Concern } from "@/lib/models/concern"
 import { getActiveFlashSaleMap, applyFlashSaleToList } from "@/lib/flashSale"
+import { isAdmin } from "@/lib/admin-check"
 
 export async function GET(
   req: NextRequest,
@@ -21,10 +22,10 @@ export async function GET(
   try {
     await connectDB()
     const { slug } = await params
-    const isAdmin = req.nextUrl.searchParams.get("admin") === "true"
+    const includeInactive = req.nextUrl.searchParams.get("admin") === "true" && (await isAdmin())
 
     // Admin can fetch inactive concerns too
-    const filter = isAdmin ? { slug } : { slug, isActive: true }
+    const filter = includeInactive ? { slug } : { slug, isActive: true }
 
     const concern = await Concern.findOne(filter)
       .populate({
@@ -57,6 +58,9 @@ export async function PUT(
   req: NextRequest,
   { params }: { params: Promise<{ slug: string }> }
 ) {
+  if (!(await isAdmin())) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
+  }
   try {
     await connectDB()
     const { slug } = await params
@@ -94,6 +98,9 @@ export async function DELETE(
   _req: NextRequest,
   { params }: { params: Promise<{ slug: string }> }
 ) {
+  if (!(await isAdmin())) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
+  }
   try {
     await connectDB()
     const { slug } = await params
@@ -114,6 +121,9 @@ export async function PATCH(
   req: NextRequest,
   { params }: { params: Promise<{ slug: string }> }
 ) {
+  if (!(await isAdmin())) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
+  }
   try {
     await connectDB()
     const { slug } = await params

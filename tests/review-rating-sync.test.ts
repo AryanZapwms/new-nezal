@@ -32,7 +32,9 @@ let product: any
 beforeEach(async () => {
   await Promise.all([Review.deleteMany({}), Product.deleteMany({}), User.deleteMany({})])
   vi.mocked(getServerSession).mockReset()
-  vi.mocked(getServerSession).mockResolvedValue({ user: { id: "admin", role: "admin" } } as any)
+  vi.mocked(getServerSession).mockResolvedValue({ user: { id: "admin", email: "admin@x.test", role: "admin" } } as any)
+  // Admin routes look the caller up in the database
+  await User.create({ email: "admin@x.test", name: "Admin", role: "admin" })
   product = await Product.create({
     name: "Rose Soap",
     slug: "rose-soap",

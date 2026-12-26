@@ -5,8 +5,7 @@ import { User } from "@/lib/models/user"
 import { Review } from "@/lib/models/review"
 import { Order } from "@/lib/models/order"
 import { isImportedUser } from "@/lib/imported-users"
-import { getServerSession } from "next-auth"
-import { authOptions } from "@/app/api/auth/[...nextauth]/route"
+import { isAdmin } from "@/lib/admin-check"
 import { NextResponse } from "next/server"
 
 export async function PUT(
@@ -14,9 +13,7 @@ export async function PUT(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const session = await getServerSession(authOptions)
-
-    if (!session?.user || session.user.role !== "admin") {
+    if (!(await isAdmin())) {
       return NextResponse.json(
         { error: "Access denied. Admin privileges required." },
         { status: 403 }
@@ -84,9 +81,7 @@ export async function DELETE(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const session = await getServerSession(authOptions)
-
-    if (!session?.user || session.user.role !== "admin") {
+    if (!(await isAdmin())) {
       return NextResponse.json(
         { error: "Access denied. Admin privileges required." },
         { status: 403 }

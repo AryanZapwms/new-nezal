@@ -1,16 +1,13 @@
 import { connectDB } from "@/lib/db"
 import { User } from "@/lib/models/user"
-import { getServerSession } from "next-auth"
-import { authOptions } from "@/app/api/auth/[...nextauth]/route"
+import { isAdmin } from "@/lib/admin-check"
 import { NextResponse } from "next/server"
 import { importedUserFilter, realUserFilter } from "@/lib/imported-users"
 
 export async function GET(request: Request) {
   try {
-    const session = await getServerSession(authOptions)
-
     //  SECURITY CHECK: Only admins can fetch users list
-    if (!session?.user || session.user.role !== "admin") {
+    if (!(await isAdmin())) {
       return NextResponse.json({ error: "Access denied. Admin privileges required." }, { status: 403 })
     }
 

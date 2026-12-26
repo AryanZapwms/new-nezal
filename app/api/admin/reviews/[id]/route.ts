@@ -1,8 +1,7 @@
 // app/api/admin/reviews/[id]/route.ts
 import mongoose from "mongoose"
 import { NextRequest, NextResponse } from "next/server"
-import { getServerSession } from "next-auth"
-import { authOptions } from "@/app/api/auth/[...nextauth]/route"
+import { isAdmin } from "@/lib/admin-check"
 import { connectDB } from "@/lib/db"
 import { Review } from "@/lib/models/review"
 import { syncProductRating } from "@/lib/syncProductRating"
@@ -11,8 +10,7 @@ export async function PATCH(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const session = await getServerSession(authOptions)
-  if (session?.user?.role !== "admin") {
+  if (!(await isAdmin())) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 403 })
   }
 
@@ -47,8 +45,7 @@ export async function DELETE(
   _req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const session = await getServerSession(authOptions)
-  if (session?.user?.role !== "admin") {
+  if (!(await isAdmin())) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 403 })
   }
 

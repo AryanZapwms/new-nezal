@@ -7,12 +7,13 @@ import { NextRequest, NextResponse } from "next/server"
 import { connectDB } from "@/lib/db"
 import { Concern } from "@/lib/models/concern"
 import { getConcerns } from "@/lib/home-sections"
+import { isAdmin } from "@/lib/admin-check"
 
 export async function GET(req: NextRequest) {
   try {
     await connectDB()
 
-    const includeInactive = req.nextUrl.searchParams.get("all") === "true"
+    const includeInactive = req.nextUrl.searchParams.get("all") === "true" && (await isAdmin())
     // Shared with the home page's server render — see lib/home-sections.ts
     const concerns = await getConcerns({ includeInactive })
 
@@ -24,6 +25,9 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
+  if (!(await isAdmin())) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
+  }
   try {
     await connectDB()
     const body = await req.json()

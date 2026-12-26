@@ -2,8 +2,7 @@
 import { connectDB } from "@/lib/db"
 import { HomeBanner } from "@/lib/models/homeBanner"
 import { NextResponse } from "next/server"
-import { getServerSession } from "next-auth"
-import { authOptions } from "@/app/api/auth/[...nextauth]/route"
+import { isAdmin } from "@/lib/admin-check"
 import { revalidatePath } from "next/cache"
 
 // Public — used by the homepage to render the carousel
@@ -24,8 +23,7 @@ export async function GET() {
 // Admin — create a new banner
 export async function POST(request: Request) {
   try {
-    const session = await getServerSession(authOptions)
-    if (!session?.user || session.user.role !== "admin") {
+    if (!(await isAdmin())) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
     }
 

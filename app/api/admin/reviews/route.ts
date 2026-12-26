@@ -1,8 +1,7 @@
 // app/api/admin/reviews/route.ts
 import mongoose from "mongoose"
 import { NextResponse, type NextRequest } from "next/server"
-import { getServerSession } from "next-auth"
-import { authOptions } from "@/app/api/auth/[...nextauth]/route"
+import { isAdmin } from "@/lib/admin-check"
 import { connectDB } from "@/lib/db"
 import { Review } from "@/lib/models/review"
 import "@/lib/models/product"
@@ -43,8 +42,7 @@ function buildSummary(reviews: any[]) {
 
 export async function GET(request: NextRequest) {
   try {
-    const session = await getServerSession(authOptions)
-    if (!session?.user || session.user.role !== "admin") {
+    if (!(await isAdmin())) {
       return NextResponse.json({ error: "Access denied." }, { status: 403 })
     }
 

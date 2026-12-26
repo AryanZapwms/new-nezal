@@ -6,8 +6,7 @@ import { Company } from "@/lib/models/company";
 import { Category } from "@/lib/models/category";
 import { getNextSequence } from "@/lib/models/counter";
 import { type NextRequest, NextResponse } from "next/server";
-import { getServerSession } from "next-auth";
-import { authOptions } from "@/app/api/auth/[...nextauth]/route";
+import { isAdmin } from "@/lib/admin-check";
 import { getActiveFlashSaleMap, applyFlashSaleToList } from "@/lib/flashSale";
 import { computeEffectiveSale } from "@/lib/sale";
 import { notifyProductWebhook } from "@/lib/shiprocket-webhooks";
@@ -77,8 +76,7 @@ export async function GET(request: NextRequest) {
     // Only an authenticated admin can actually see inactive products
     let includeInactive = false;
     if (includeInactiveParam) {
-      const session = await getServerSession(authOptions);
-      includeInactive = !!session?.user && session.user.role === "admin";
+      includeInactive = await isAdmin();
     }
 
     // Shared with the server-rendered shop pages — see lib/product-listing.ts
@@ -96,9 +94,7 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: Request) {
   try {
-    const session = await getServerSession(authOptions);
-
-    if (!session?.user || session.user.role !== "admin") {
+    if (!(await isAdmin())) {
       return NextResponse.json(
         { error: "Access denied. Admin privileges required." },
         { status: 403 }
