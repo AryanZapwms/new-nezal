@@ -5,6 +5,7 @@ import { useEffect, useState, Suspense } from "react"
 import { useRouter, useSearchParams } from "next/navigation"
 import { useSession } from "next-auth/react"
 import { useCartStore } from "@/lib/store/cart-store"
+import { toCartLines } from "@/lib/cart-lines"
 import { useBuyNowStore } from "@/lib/store/buy-now-store"
 import { CheckoutForm } from "@/components/checkout-form"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
@@ -123,9 +124,9 @@ function CheckoutPageInner() {
   const isBuyNow = mode === "buy-now"
   const items = isBuyNow ? buyNow.items : cart.items
   const getTotalPrice = () => items.reduce((total, item) => total + (item.discountPrice || item.price) * item.quantity, 0)
-  // Once the order exists: the cart is cleared as before, but a Shop Now order
-  // leaves it alone and is remembered so /order-success does too.
-  const finishOrder = (orderId: string) => (isBuyNow ? buyNow.setOrderId(orderId) : cart.clearCart())
+  // Once the order exists: its items leave the cart, but a Shop Now order
+  // leaves the cart alone and is remembered so /order-success does too.
+  const finishOrder = (orderId: string) => (isBuyNow ? buyNow.setOrderId(orderId) : cart.removeOrdered(toCartLines(items)))
   const [isLoading, setIsLoading] = useState(false)
   const [orderId, setOrderId] = useState("")
   const [paymentSettings, setPaymentSettings] = useState<PaymentSettings | null>(null)
@@ -424,6 +425,8 @@ const amountLeftForFreeShipping =
   paymentStatus: "pending",
   // Shop Now: the order isn't linked to (or converting) the saved cart
   buyNow: isBuyNow || undefined,
+  // The cart being ordered, so a late sync can't bring it back (lib/store/cart-sync.ts)
+  cartRef: isBuyNow ? undefined : cart.cartRef,
 }),
   })
 
@@ -454,6 +457,7 @@ const amountLeftForFreeShipping =
             paymentMethod: "ccavenue",
             paymentStatus: "pending",
             buyNow: isBuyNow || undefined,
+            cartRef: isBuyNow ? undefined : cart.cartRef,
           }),
         })
 
@@ -544,6 +548,7 @@ const amountLeftForFreeShipping =
                   shippingAmount: shippingCharge,
                   couponCode: couponCode || undefined,
                   buyNow: isBuyNow || undefined,
+                  cartRef: isBuyNow ? undefined : cart.cartRef,
                 }),
               })
 

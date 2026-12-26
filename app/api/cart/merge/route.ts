@@ -9,6 +9,10 @@
 // its cookie is cleared. Checkout-time stock validation remains the final
 // authority — this cap is just to stop the merge itself producing an
 // obviously impossible quantity.
+//
+// The browser sends its cart id (`cartRef`) and, when its last changes were
+// never confirmed as synced, its `items`, so those changes aren't lost. If that
+// cart was already ordered, only what wasn't part of the order is kept.
 import { NextRequest, NextResponse } from "next/server"
 import { connectDB } from "@/lib/db"
 import { Cart } from "@/lib/models/cart"
@@ -16,6 +20,11 @@ import { Product } from "@/lib/models/product"
 import {
   resolveCartIdentity,
   findActiveCart,
+  findOrderedCart,
+  addCartRef,
+  parseCartRef,
+  sanitizeCartItems,
+  saveSyncedCart,
   getOrCreateActiveCart,
   serializeCartForClient,
   clearCartTokenCookie,
@@ -45,18 +54,29 @@ export async function POST(request: NextRequest) {
     const guestIdentity = { kind: "guest" as const, guestToken: request.cookies.get("nezal-cart-token")?.value || null }
     const guestCart = guestIdentity.guestToken ? await findActiveCart(guestIdentity) : null
 
+    const body = await request.json().catch(() => null)
+    const ref = parseCartRef(body?.cartRef)
+    const ordered = !!(await findOrderedCart(ref))
+    const unsynced = Array.isArray(body?.items) ? sanitizeCartItems(body.items) : null
+    // The unsynced items are the newer copy of the guest cart, if there is one.
+    // Otherwise they are saved like any sync, never added on top of the
+    // account's cart: it may already hold the same items.
+    const isGuestCopy = !!unsynced && !ordered && !!guestCart
+    if (unsynced && !isGuestCopy) await saveSyncedCart(identity, ref, { items: unsynced, lastActivityAt: new Date() })
+
     const { cart: userCart } = await getOrCreateActiveCart(identity)
+    if (!ordered) await addCartRef(userCart._id, ref)
+
+    const userItems = userCart.toObject().items as any[]
+    const guestItems = (isGuestCopy ? unsynced : ((guestCart as any)?.items ?? [])) as any[]
 
     // Nothing to merge — just hand back the user's own cart as-is.
-    if (!guestCart || !(guestCart as any).items?.length) {
+    if (!guestItems.length) {
       const items = await serializeCartForClient(userCart._id)
-      const res = NextResponse.json({ items })
+      const res = NextResponse.json({ items, ordered })
       clearCartTokenCookie(res)
       return res
     }
-
-    const guestItems = (guestCart as any).items as any[]
-    const userItems = userCart.toObject().items as any[]
 
     // Resolve current stock for every product involved, so the merge can't
     // hand the user an obviously-impossible quantity.
@@ -113,12 +133,25 @@ export async function POST(request: NextRequest) {
 
     userCart.items = finalItems as any
     userCart.lastActivityAt = new Date()
+    // If an order converted it in the meantime this fails, and the next page
+    // load merges the guest cart into the new cart instead.
+    userCart.$where = { status: "active" }
     await userCart.save()
 
-    await Cart.findByIdAndUpdate((guestCart as any)._id, { status: "merged" })
+    if (guestCart) {
+      const { _id, refs, checkouts } = guestCart as any
+      await Cart.findByIdAndUpdate(_id, { status: "merged" })
+      // An order for the guest cart that is still being paid now belongs to this one
+      if (refs?.length || checkouts?.length) {
+        await Cart.updateOne(
+          { _id: userCart._id },
+          { $addToSet: { refs: { $each: refs ?? [] } }, $push: { checkouts: { $each: checkouts ?? [] } } },
+        )
+      }
+    }
 
     const items = await serializeCartForClient(userCart._id)
-    const res = NextResponse.json({ items })
+    const res = NextResponse.json({ items, ordered })
     clearCartTokenCookie(res)
     return res
   } catch (error) {

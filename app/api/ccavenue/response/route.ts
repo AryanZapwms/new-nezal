@@ -100,7 +100,7 @@ export async function POST(req: NextRequest) {
         // cross-site redirect, where a SameSite=Lax cookie isn't guaranteed
         // to travel. The cartId snapshot taken at order-creation time
         // (app/api/orders/route.ts) sidesteps that entirely.
-        await markCartConverted((updatedOrder as any).cartId, updatedOrder._id);
+        await markCartConverted((updatedOrder as any).cartId, updatedOrder._id, (updatedOrder as any).items);
 
         await autoCreateShiprocketOrder(order_id);
 
