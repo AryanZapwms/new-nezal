@@ -52,6 +52,7 @@ function storedOrder(overrides: Record<string, unknown> = {}) {
     cancellation: { status: "none" },
     reviewNotes: ["Shipping address edited in admin by admin@example.com on 2026-11-17T00:00:00.000Z. Previous: …"],
     needsReview: true,
+    reviewHistory: [{ reasons: ["Why"], note: "Refunded", by: "admin@example.com", at: "2026-12-26T00:00:00.000Z" }],
     shiprocketError: "Shiprocket order creation failed (HTTP 422): {}",
     codTracking: { status: "received", receivedBy: "admin@example.com", reference: "FAKE-REF" },
     ...overrides,
@@ -92,8 +93,8 @@ beforeEach(() => {
 })
 
 describe("customer order responses leave out admin-only fields", () => {
-  it("hides exactly reviewNotes, needsReview, shiprocketError and codTracking", () => {
-    expect(CUSTOMER_ORDER_PROJECTION).toBe("-reviewNotes -needsReview -shiprocketError -codTracking")
+  it("hides exactly reviewNotes, needsReview, reviewHistory, shiprocketError and codTracking", () => {
+    expect(CUSTOMER_ORDER_PROJECTION).toBe("-reviewNotes -needsReview -reviewHistory -shiprocketError -codTracking")
 
     const copy = withoutInternalOrderFields(storedOrder())
     expectNoInternalFields(copy)

@@ -172,6 +172,11 @@ ccavenueBankRefNo: { type: String, default: null },
     // as it could be; reviewNotes explains exactly what needs a human.
     needsReview: { type: Boolean, default: false },
     reviewNotes: { type: [String], default: [] },
+    // Earlier flags an admin has resolved, with their reasons (lib/order-review.ts)
+    reviewHistory: {
+      type: [{ _id: false, reasons: [String], note: String, by: String, at: Date }],
+      default: undefined,
+    },
 
     // ── Cash on delivery ──────────────────────────────────
     // Where a COD order's cash is (lib/cod-status.ts). Separate from

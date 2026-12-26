@@ -11,6 +11,8 @@ import { Eye, MapPin, CreditCard, Package, Truck, ExternalLink, Search, Shopping
 import { SHIPROCKET_ADDRESS_MAX } from "@/lib/shiprocket-address"
 import { hasShiprocketShipment, shippingLabel } from "@/lib/shipping-label"
 import { COD_LABELS, COD_STATES, codStateOf, paymentTaken, type CodState, type CodTracking } from "@/lib/cod-status"
+import { OrderReview } from "@/components/admin/order-review"
+import type { ReviewRecord } from "@/lib/order-review"
 import { canReceiveCod, CodActionDialog, CodDetails, CodStatusCell, type CodAction } from "@/components/admin/cod-status"
 
 interface OrderItem {
@@ -94,6 +96,7 @@ interface Order {
   shiprocketError?: string | null
   needsReview?: boolean
   reviewNotes?: string[]
+  reviewHistory?: ReviewRecord[]
   cancellation?: {
   status: "none" | "requested" | "approved" | "rejected" | "completed"
   type?: "cancel" | "return" | null
@@ -191,9 +194,10 @@ export default function AdminOrdersPage() {
   const [page, setPage] = useState(1)
   const [totalPages, setTotalPages] = useState(1)
   const [total, setTotal] = useState(0)
-  const [stats, setStats] = useState({ totalOrders: 0, completed: 0, pending: 0, shipped: 0, feesCollected: 0 })
+  const [stats, setStats] = useState({ totalOrders: 0, completed: 0, pending: 0, shipped: 0, needsReview: 0, feesCollected: 0 })
   const [codTotals, setCodTotals] = useState<Partial<Record<CodState, { count: number; amount: number }>>>({})
   const [codFilter, setCodFilter] = useState<CodState | "">("")
+  const [reviewOnly, setReviewOnly] = useState(false)
   const [selectedIds, setSelectedIds] = useState<string[]>([])
   const [codAction, setCodAction] = useState<{ action: CodAction; orders: Order[] } | null>(null)
   const [codMessage, setCodMessage] = useState<string | null>(null)
@@ -333,12 +337,12 @@ const handleCancellationAction = async (orderId: string, action: "approve" | "re
     if (!session || (session.user as any)?.role !== "admin") return
     fetchOrders()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [session, page, searchQuery, codFilter])
+  }, [session, page, searchQuery, codFilter, reviewOnly])
 
   // A selection only ever covers orders on screen
   useEffect(() => {
     setSelectedIds([])
-  }, [page, searchQuery, codFilter])
+  }, [page, searchQuery, codFilter, reviewOnly])
 
   const chooseCodFilter = (state: CodState | "") => {
     setCodFilter(state)
@@ -353,6 +357,7 @@ const handleCancellationAction = async (orderId: string, action: "approve" | "re
       params.set("limit", String(PAGE_SIZE))
       if (searchQuery) params.set("search", searchQuery)
       if (codFilter) params.set("cod", codFilter)
+      if (reviewOnly) params.set("review", "needed")
       const res = await fetch(`/api/admin/orders?${params.toString()}`)
       if (!res.ok) throw new Error("Failed to fetch orders")
       const data = await res.json()
@@ -617,13 +622,23 @@ const handleCancellationAction = async (orderId: string, action: "approve" | "re
         <div className="bg-white border border-gray-200 rounded-2xl shadow-sm overflow-hidden">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-6 py-4 border-b border-gray-100 bg-gray-50/60">
             <h2 className="font-semibold text-gray-900">
-              {codFilter ? `COD: ${COD_LABELS[codFilter]}` : "All orders"} ({total})
+              {[reviewOnly && "Needs review", codFilter && `COD: ${COD_LABELS[codFilter]}`].filter(Boolean).join(", ") || "All orders"} ({total})
             </h2>
+            <button
+              type="button"
+              aria-pressed={reviewOnly}
+              onClick={() => { setReviewOnly(!reviewOnly); setPage(1) }}
+              className={`h-10 w-full sm:w-auto sm:ml-auto shrink-0 rounded-lg border px-3 text-sm transition-colors focus:outline-none focus:ring-2 focus:ring-emerald-500 ${
+                reviewOnly ? "border-amber-500 bg-amber-50 font-medium text-amber-900" : "border-gray-200 bg-white text-gray-700 hover:border-amber-400"
+              }`}
+            >
+              Needs review ({stats.needsReview ?? 0})
+            </button>
             <select
               aria-label="Filter by COD status"
               value={codFilter}
               onChange={(e) => chooseCodFilter(e.target.value as CodState | "")}
-              className="h-10 w-full sm:w-auto sm:ml-auto rounded-lg border border-gray-200 bg-white px-3 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              className="h-10 w-full sm:w-auto rounded-lg border border-gray-200 bg-white px-3 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
             >
               <option value="">COD status: all orders</option>
               {COD_STATES.map((state) => (
@@ -657,7 +672,13 @@ const handleCancellationAction = async (orderId: string, action: "approve" | "re
             </div>
           )}
 
-          {total === 0 && codFilter ? (
+          {total === 0 && reviewOnly ? (
+            <div className="py-16 text-center">
+              <p className="text-sm font-medium text-gray-700">
+                No orders need review{codFilter && ` with COD status "${COD_LABELS[codFilter]}"`}{searchQuery && ` and match "${searchQuery}"`}
+              </p>
+            </div>
+          ) : total === 0 && codFilter ? (
             <div className="py-16 text-center">
               <p className="text-sm font-medium text-gray-700">No orders with COD status "{COD_LABELS[codFilter]}"{searchQuery && ` match "${searchQuery}"`}</p>
             </div>
@@ -1216,22 +1237,14 @@ const handleCancellationAction = async (orderId: string, action: "approve" | "re
                     </p>
                   </div>
                 )}
-                {!!selectedOrder.reviewNotes?.length && (
-                  <div
-                    className={`mb-3 rounded-lg border p-3 text-sm ${
-                      selectedOrder.needsReview ? "border-amber-200 bg-amber-50 text-amber-900" : "border-gray-200 bg-white text-gray-700"
-                    }`}
-                  >
-                    <p className="font-medium">{selectedOrder.needsReview ? "Needs review" : "Review notes"}</p>
-                    <ul className="mt-1 list-disc pl-5 text-xs space-y-1">
-                      {selectedOrder.reviewNotes.map((note, i) => (
-                        <li key={i} className="break-words">
-                          {note}
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
+                <OrderReview
+                  key={selectedOrder._id}
+                  order={selectedOrder}
+                  onResolved={(fields) => {
+                    setSelectedOrder((open) => (open?._id === selectedOrder._id ? { ...open, ...fields } : open))
+                    fetchOrders()
+                  }}
+                />
                 {selectedOrder.shiprocketOrderId ? (
                   <div className="grid grid-cols-2 gap-4 text-sm">
                     <div>

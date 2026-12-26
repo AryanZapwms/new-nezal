@@ -640,6 +640,16 @@ export function getOtpEmail(name: string, otp: string): EmailContent {
 // same order fields the customer confirmation uses, and anything they don't
 // account for is shown as "Other charges" and logged, never dropped.
 
+/** To the admin when a customer cancels an order they had paid for. No customer details on purpose. */
+export function getAdminRefundNeededEmail({ orderNumber, totalAmount }: { orderNumber: string; totalAmount: number }) {
+  const lines = ["Customer cancelled, refund needed.", `Order number: ${orderNumber}`, `Amount: ${money(totalAmount)}`]
+  return {
+    subject: `Refund needed - ${orderNumber}`,
+    html: `<div style="${BODY_TEXT}">${lines.map((line) => `<p>${esc(line)}</p>`).join("")}</div>`,
+    text: lines.join("\n"),
+  }
+}
+
 export function getAdminOrderNotificationEmail({
   customerName,
   customerEmail,

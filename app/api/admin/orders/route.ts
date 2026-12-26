@@ -35,6 +35,10 @@ export async function GET(request: NextRequest) {
     if (cod && !COD_STATES.includes(cod as CodState)) {
       return NextResponse.json({ error: "Unknown COD status" }, { status: 400 });
     }
+    const review = searchParams.get("review");
+    if (review && review !== "needed") {
+      return NextResponse.json({ error: "Unknown review filter" }, { status: 400 });
+    }
 
     // Search matches the same fields the admin UI used to filter client-side:
     // order number, guest name/email, or the linked user's name/email.
@@ -54,11 +58,12 @@ export async function GET(request: NextRequest) {
     }
 
     if (cod) filter = { $and: [filter, codStateFilter(cod as CodState)] };
+    if (review) filter = { $and: [filter, { needsReview: true }] };
 
     const skip = (page - 1) * limit;
 
     // Stats cards always reflect ALL orders, independent of search/pagination.
-    const [orders, total, totalOrders, completed, shipped, pending, feesAgg, codAgg] = await Promise.all([
+    const [orders, total, totalOrders, completed, shipped, pending, needsReview, feesAgg, codAgg] = await Promise.all([
       Order.find(filter)
         .sort({ createdAt: -1 })
         .skip(skip)
@@ -82,6 +87,7 @@ export async function GET(request: NextRequest) {
         ],
       }),
       Order.countDocuments({ paymentStatus: { $nin: ["completed", "failed"] } }),
+      Order.countDocuments({ needsReview: true }),
       Order.aggregate([
         {
           $group: {
@@ -120,6 +126,7 @@ export async function GET(request: NextRequest) {
         completed,
         pending,
         shipped,
+        needsReview,
         feesCollected: feesAgg[0]?.total ?? 0,
         // Orders and money in each COD state, all orders
         cod: Object.fromEntries(

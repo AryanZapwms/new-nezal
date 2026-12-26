@@ -5,6 +5,10 @@ import { getServerSession } from "next-auth"
 import { type NextRequest, NextResponse } from "next/server"
 import { cancelShiprocketOrder } from "@/lib/shiprocket"
 import { releaseCancelledCod } from "@/lib/cod-tracking"
+import { paymentTaken } from "@/lib/cod-status"
+import { sendEmail } from "@/lib/email"
+import { getAdminRefundNeededEmail } from "@/lib/email-templates"
+import { CUSTOMER_CANCELLED_PAID_NOTE } from "@/lib/order-review"
 import { isOrderOwnedBy, withoutInternalOrderFields } from "@/lib/order-access"
 import mongoose from "mongoose"
 
@@ -37,8 +41,8 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
     if (!mongoose.Types.ObjectId.isValid(id)) {
       return NextResponse.json({ error: "Order not found" }, { status: 404 })
     }
-    const order = await Order.findById(id)
-    if (!order || !isOrderOwnedBy(order as any, user)) {
+    const order: any = await Order.findById(id)
+    if (!order || !isOrderOwnedBy(order, user)) {
       return NextResponse.json({ error: "Order not found" }, { status: 404 })
     }
 
@@ -52,12 +56,18 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
     const isShipped = Boolean(order.awbCode) || SHIPPED.includes(order.shippingStatus)
 
     if (!isShipped) {
+      // We have their money: an admin has to refund it, nothing here does
+      const refundNeeded = order.paymentStatus !== "refunded" && paymentTaken(order) === "yes"
+
       // Saved first, and only if nothing changed since it was read: Shiprocket
       // reports our own cancel back at once, and must find it already done.
       const cancelled = await Order.findOneAndUpdate(
         {
           _id: order._id,
           orderStatus: { $ne: "cancelled" },
+          // refundNeeded was worked out from these two
+          paymentStatus: order.paymentStatus ?? null,
+          "codTracking.status": order.codTracking?.status ?? null,
           awbCode: { $in: [null, ""] },
           shippingStatus: { $nin: SHIPPED },
           "cancellation.status": { $nin: ["requested", "approved", "completed"] },
@@ -75,7 +85,9 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
               processedAt: new Date(),
               adminNote: null,
             },
+            ...(refundNeeded && { needsReview: true }),
           },
+          ...(refundNeeded && { $push: { reviewNotes: CUSTOMER_CANCELLED_PAID_NOTE } }),
         } as any,
         { returnDocument: "after" }
       )
@@ -96,6 +108,13 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
         }
       }
       await releaseCancelledCod(order._id, "Cancelled by the customer")
+      if (refundNeeded) {
+        // Not awaited, so a slow mail server can't hold up the customer.
+        // sendEmail never throws, and the order is flagged either way.
+        const admin = process.env.GMAIL_EMAIL
+        if (admin) void sendEmail({ to: admin, ...getAdminRefundNeededEmail(cancelled as any) })
+        else console.error(`Order ${order._id} needs a refund, but GMAIL_EMAIL is not set, so no admin was emailed`)
+      }
       return NextResponse.json({ success: true, type: "cancel", order: withoutInternalOrderFields(cancelled.toJSON()) })
     }
 
