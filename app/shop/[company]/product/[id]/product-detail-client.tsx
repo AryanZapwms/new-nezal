@@ -344,6 +344,12 @@ const ProductDetailClient = memo(function ProductDetailClient({ product, initial
   const [reviews] = useState<ProductReview[]>(() => (initialReviews?.reviews || []).map(parseProductReview))
   const [reviewSummary] = useState<ReviewSummary>(() => parseReviewSummary(initialReviews?.summary))
   const [submittingReview, setSubmittingReview] = useState(false)
+  // The full reviews section (rating bars, the Write a Review form and the
+  // reviews) is closed until the shopper opens it. It stays in the page HTML
+  // while closed (only hidden), so the review text the server sends, which
+  // search engines read, is unchanged.
+  const [reviewsOpen, setReviewsOpen] = useState(false)
+  const reviewsRef = useRef<HTMLElement>(null)
   const [ratingInput, setRatingInput] = useState<RatingKey | 0>(0)
   const [hoverRating, setHoverRating] = useState<RatingKey | 0>(0)
   const [comment, setComment] = useState("")
@@ -601,6 +607,17 @@ const ProductDetailClient = memo(function ProductDetailClient({ product, initial
       setSubmittingReview(false)
     }
   }
+
+  // The "N reviews" link by the name, and a #reviews link from elsewhere,
+  // open the section and scroll to it
+  const showReviews = useCallback(() => {
+    setReviewsOpen(true)
+    requestAnimationFrame(() => reviewsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }))
+  }, [])
+
+  useEffect(() => {
+    if (window.location.hash === "#reviews") showReviews()
+  }, [showReviews])
 
   const ratingPercentage = useCallback(
     (rating: RatingKey) => {
@@ -877,6 +894,11 @@ const currentImage =
               <StarRating rating={reviewSummary.averageRating} size={16} />
               <a
                 href="#reviews"
+                onClick={(e) => {
+                  e.preventDefault()
+                  showReviews()
+                }}
+                aria-controls="reviews-panel"
                 className="text-sm underline underline-offset-2"
                 style={{ color: "#2a5c3a" }}
               >
@@ -1207,11 +1229,38 @@ const currentImage =
         {/* ══════════════════════════════════════════════ */}
         {/* REVIEWS SECTION                               */}
         {/* ══════════════════════════════════════════════ */}
-        <section id="reviews" className="mt-10">
-          <h2 className="text-2xl font-bold mb-6" style={{ color: "#1e3a28" }}>
-            Customer Reviews
-          </h2>
+        <section id="reviews" ref={reviewsRef} className="mt-10 scroll-mt-28">
+          <div
+            className="flex flex-wrap items-center justify-between gap-x-6 gap-y-4 rounded-2xl border p-4 sm:p-6"
+            style={{ backgroundColor: "#ffffff", borderColor: "#dde8de" }}
+          >
+            <div className="min-w-0">
+              <h2 className="text-xl sm:text-2xl font-bold" style={{ color: "#1e3a28" }}>
+                Customer Reviews
+              </h2>
+              <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
+                <span className="text-2xl sm:text-3xl font-extrabold leading-none" style={{ color: "#1e3a28" }}>
+                  {reviewSummary.averageRating.toFixed(1)}
+                </span>
+                <StarRating rating={reviewSummary.averageRating} size={18} />
+                <span className="text-sm" style={{ color: "#6b7c70" }} data-review-count>
+                  {reviewSummary.total} review{reviewSummary.total !== 1 ? "s" : ""}
+                </span>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setReviewsOpen((open) => !open)}
+              aria-expanded={reviewsOpen}
+              aria-controls="reviews-panel"
+              className="w-full sm:w-auto rounded-xl border-2 px-6 py-3 text-sm font-semibold transition-all active:scale-95"
+              style={{ borderColor: "#1e3a28", color: reviewsOpen ? "#1e3a28" : "#ffffff", backgroundColor: reviewsOpen ? "#ffffff" : "#1e3a28" }}
+            >
+              {reviewsOpen ? "Hide reviews" : "See reviews"}
+            </button>
+          </div>
 
+          <div id="reviews-panel" hidden={!reviewsOpen} className="mt-6">
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
 
             {/* Summary */}
@@ -1399,6 +1448,7 @@ const currentImage =
                 </div>
               )}
             </div>
+          </div>
           </div>
         </section>
 
