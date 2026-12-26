@@ -22,6 +22,8 @@ import { useState } from "react"
 import { ProductTagLabel } from "@/components/product-tag-label"
 import { resolveProductTag } from "@/lib/product-tags"
 import { shopperSizes } from "@/lib/product-packs"
+import { sizeLabel } from "@/lib/size-label"
+import type { RitualSizeChoice } from "@/lib/ritual-products"
 
 interface Size {
   size: string
@@ -42,6 +44,8 @@ interface RitualProductCardProps {
   hasMultipleSizes?: boolean
   sizes?: Size[]
   stock?: number
+  /** Size chosen in the ritual's admin form: shown as it is, never changeable */
+  ritualSize?: RitualSizeChoice
   // Product tag chosen in the admin form (lib/product-tags.ts); absent = Automatic,
   // which shows nothing here because ritual cards never showed the Best Seller ribbon
   productTag?: string
@@ -65,12 +69,14 @@ export default function RitualProductCard({
   hasMultipleSizes = false,
   sizes: rawSizes = [],
   stock = 0,
+  ritualSize,
   productTag,
   productTagText,
   productTagStyle,
 }: RitualProductCardProps) {
   // Packs and hidden sizes are never offered here (lib/product-packs.ts)
-  const sizes = shopperSizes(rawSizes)
+  const sizes = ritualSize ? [] : shopperSizes(rawSizes)
+  const chosen = ritualSize?.size
   const router = useRouter()
   const [imgLoaded, setImgLoaded] = useState(false)
   const [imgError, setImgError] = useState(false)
@@ -96,8 +102,8 @@ export default function RitualProductCard({
   // otherwise defaults to the cheapest available size (or the base price
   // for size-less products).
   const activeSize = selectedSize ?? cheapestSize
-  const displayPrice = activeSize ? sizeSalePrice(activeSize) : discountPrice || price
-  const originalPrice = activeSize ? activeSize.price : price
+  const displayPrice = chosen ? chosen.discountPrice ?? chosen.price : activeSize ? sizeSalePrice(activeSize) : discountPrice || price
+  const originalPrice = chosen ? chosen.price : activeSize ? activeSize.price : price
 
   const discount =
     originalPrice > displayPrice
@@ -108,7 +114,7 @@ export default function RitualProductCard({
     ? sizes.every((s) => s.stock < 1)
     : stock < 1
 
-  const selectedIsOutOfStock = activeSize ? activeSize.stock < 1 : isOutOfStock
+  const selectedIsOutOfStock = ritualSize ? !ritualSize.available : activeSize ? activeSize.stock < 1 : isOutOfStock
 
   function handleSelectSize(e: React.MouseEvent<HTMLButtonElement>, s: Size) {
     e.preventDefault()
@@ -143,7 +149,7 @@ export default function RitualProductCard({
                 <ProductTagLabel tag={ritualTag} size="card" wrap />
                 {selectedIsOutOfStock && (
                   <div className="rounded-full bg-neutral-800/80 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wide text-white">
-                    Out of Stock
+                    {ritualSize ? "Unavailable" : "Out of Stock"}
                   </div>
                 )}
               </div>
@@ -188,7 +194,7 @@ export default function RitualProductCard({
           {name}
         </h3>
 
-        <div className="flex items-center gap-2">
+        {(!ritualSize || chosen) && <div className="flex items-center gap-2">
           <span className="text-base sm:text-lg font-bold text-[var(--color-text-heading)]">
             ₹{Math.round(displayPrice).toLocaleString()}
           </span>
@@ -197,7 +203,14 @@ export default function RitualProductCard({
               ₹{originalPrice.toLocaleString()}
             </span>
           )}
-        </div>
+        </div>}
+
+        {/* The ritual's own size or pack: text, not a button */}
+        {chosen && (
+          <p className="text-xs text-[var(--color-text-muted)]" data-ritual-size>
+            {sizeLabel(chosen)}
+          </p>
+        )}
 
         {/* SIZE SELECTOR — pill buttons, selection-only (no cart action) */}
         {hasMultipleSizes && sizes.length > 0 && (

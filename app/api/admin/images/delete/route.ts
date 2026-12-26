@@ -5,6 +5,7 @@ import { connectDB } from "@/lib/db"
 import { Product } from "@/lib/models/product"
 import { Blog } from "@/lib/models/blog"
 import { Company } from "@/lib/models/company"
+import { Ritual } from "@/lib/models/ritual"
 import { getServerSession } from "next-auth"
 import { authOptions } from "@/app/api/auth/[...nextauth]/route"
 import { isBunnyUrl, bunnyPathFromUrl, deleteFromBunny } from "@/lib/bunny"
@@ -13,7 +14,7 @@ const PUBLIC_DIR = path.join(process.cwd(), "public")
 const ALLOWED_LOCAL_FOLDERS = ["arrivals", "blogs", "carousel", "shop-by-concern", "uploads"]
 
 async function isImageUsedInDB(imagePath: string): Promise<{ used: boolean; counts: Record<string, number> }> {
-  const [productUsage, blogUsage, companyUsage] = await Promise.all([
+  const [productUsage, blogUsage, companyUsage, ritualUsage] = await Promise.all([
     Product.find({
       $or: [{ image: imagePath }, { images: imagePath }, { "results.image": imagePath }, { "banner.image": imagePath }, { "banner.mobileImage": imagePath }],
     }).countDocuments(),
@@ -27,11 +28,12 @@ async function isImageUsedInDB(imagePath: string): Promise<{ used: boolean; coun
         { "shopByConcern.image": imagePath },
       ],
     }).countDocuments(),
+    Ritual.countDocuments({ "productOptions.image": imagePath }),
   ])
 
   return {
-    used: productUsage + blogUsage + companyUsage > 0,
-    counts: { products: productUsage, blogs: blogUsage, companies: companyUsage },
+    used: productUsage + blogUsage + companyUsage + ritualUsage > 0,
+    counts: { products: productUsage, blogs: blogUsage, companies: companyUsage, rituals: ritualUsage },
   }
 }
 

@@ -6,7 +6,10 @@
 import { NextRequest, NextResponse } from "next/server"
 import { connectDB } from "@/lib/db"
 import { Ritual } from "@/lib/models/ritual"
+import { Product } from "@/lib/models/product"
 import { getRituals } from "@/lib/home-sections"
+import { isAdmin } from "@/lib/admin-check"
+import { invalidProducts, parseRitualOptions, type RitualProductOption } from "@/lib/ritual-products"
 
 export async function GET(req: NextRequest) {
   try {
@@ -24,6 +27,9 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
+  if (!(await isAdmin())) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
+  }
   try {
     await connectDB()
     const body = await req.json()
@@ -37,6 +43,18 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "A ritual with this slug already exists" }, { status: 409 })
     }
 
+    const idError = invalidProducts(body.products)
+    if (idError) return NextResponse.json({ error: idError }, { status: 400 })
+
+    // A size and card image per product (lib/ritual-products.ts)
+    let productOptions: RitualProductOption[] | undefined
+    if (body.productOptions !== undefined) {
+      const picked = await Product.find({ _id: { $in: body.products || [] } }).select("name sizes").lean()
+      const parsed = parseRitualOptions(body.productOptions, picked as any[])
+      if (!parsed.ok) return NextResponse.json({ error: parsed.error }, { status: 400 })
+      productOptions = parsed.options
+    }
+
     const ritual = await Ritual.create({
       name: body.name,
       slug: body.slug,
@@ -47,6 +65,7 @@ export async function POST(req: NextRequest) {
       steps: body.steps || [],
       idealFor: body.idealFor || [],
       products: body.products || [],
+      ...(productOptions?.length ? { productOptions } : {}),
       sortOrder: body.sortOrder ?? 0,
       isActive: body.isActive ?? true,
     })

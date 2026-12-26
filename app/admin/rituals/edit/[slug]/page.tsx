@@ -15,19 +15,13 @@ import {
 } from "lucide-react"
 import Link from "next/link"
 import Image from "next/image"
+import { RitualProductsField, ritualFormProduct, ritualOptionFields, type RitualFormProduct } from "@/components/admin/ritual-products-field"
 
 interface Step {
   stepNumber: number
   title: string
   description: string
   productId?: string
-}
-
-interface ProductLite {
-  _id: string
-  name: string
-  image: string
-  price: number
 }
 
 export default function EditRitualPage() {
@@ -55,8 +49,8 @@ export default function EditRitualPage() {
   const [idealFor, setIdealFor] = useState("")
 
   const [productSearch, setProductSearch] = useState("")
-  const [searchResults, setSearchResults] = useState<ProductLite[]>([])
-  const [selectedProducts, setSelectedProducts] = useState<ProductLite[]>([])
+  const [searchResults, setSearchResults] = useState<RitualFormProduct[]>([])
+  const [selectedProducts, setSelectedProducts] = useState<RitualFormProduct[]>([])
 
   useEffect(() => {
     if (!session) { router.push("/auth/login"); return }
@@ -84,9 +78,9 @@ export default function EditRitualPage() {
         productId: s.productId?._id || s.productId,
       })))
       setIdealFor((r.idealFor || []).join("\n"))
-      setSelectedProducts((r.products || []).map((p: any) => ({
-        _id: p._id, name: p.name, image: p.image, price: p.price,
-      })))
+      setSelectedProducts((r.products || []).map((p: any) =>
+        ritualFormProduct(p, (r.productOptions || []).find((o: any) => o.product === p._id))
+      ))
     } catch (e) {
       setMessage("error:Error loading ritual.")
     } finally {
@@ -101,9 +95,7 @@ export default function EditRitualPage() {
       try {
         const res = await fetch(`/api/products?search=${encodeURIComponent(term)}&limit=8`)
         const data = await res.json()
-        setSearchResults((data.products || data || []).map((p: any) => ({
-          _id: p._id, name: p.name, image: p.image, price: p.price,
-        })))
+        setSearchResults((data.products || data || []).map((p: any) => ritualFormProduct(p)))
       } catch { setSearchResults([]) }
     }, 300)
     return () => clearTimeout(t)
@@ -133,13 +125,12 @@ export default function EditRitualPage() {
     setSteps((prev) => prev.filter((_, i) => i !== idx).map((s, i) => ({ ...s, stepNumber: i + 1 })))
   }
 
-  const addProduct = (p: ProductLite) => {
+  const addProduct = (p: RitualFormProduct) => {
     if (selectedProducts.find((sp) => sp._id === p._id)) return
     setSelectedProducts((prev) => [...prev, p])
     setProductSearch("")
     setSearchResults([])
   }
-  const removeProduct = (id: string) => setSelectedProducts((prev) => prev.filter((p) => p._id !== id))
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -154,6 +145,7 @@ export default function EditRitualPage() {
           steps,
           idealFor: idealFor.split("\n").map((s) => s.trim()).filter(Boolean),
           products: selectedProducts.map((p) => p._id),
+          productOptions: ritualOptionFields(selectedProducts),
         }),
       })
       const data = await res.json()
@@ -406,25 +398,7 @@ export default function EditRitualPage() {
                 )}
               </div>
 
-              {selectedProducts.length > 0 && (
-                <div className="space-y-2 mt-3 pt-3 border-t border-gray-200 max-h-56 overflow-y-auto">
-                  {selectedProducts.map((p) => (
-                    <div key={p._id} className="flex items-center gap-3 bg-white border border-gray-200 rounded-lg px-3 py-2">
-                      <div className="relative h-8 w-8 shrink-0 rounded-lg overflow-hidden bg-gray-100 border border-gray-200">
-                        {p.image && <Image src={p.image} alt={p.name} fill className="object-cover" />}
-                      </div>
-                      <span className="text-sm text-gray-900 flex-1 truncate">{p.name}</span>
-                      <button
-                        type="button"
-                        onClick={() => removeProduct(p._id)}
-                        className="text-gray-400 hover:text-red-600 shrink-0"
-                      >
-                        <X className="w-4 h-4" />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
+              <RitualProductsField products={selectedProducts} onChange={setSelectedProducts} />
             </div>
 
             <div className="flex items-center gap-2.5 bg-gray-50 border border-gray-200 rounded-xl px-3.5 py-3">

@@ -16,6 +16,7 @@ import { useToast } from "@/hooks/use-toast"
 import { ShoppingBag, Phone } from "lucide-react"
 import { BULK_ORDER_LIMIT } from "@/lib/config"
 import { shopperSizes } from "@/lib/product-packs"
+import type { RitualSizeChoice } from "@/lib/ritual-products"
 import {
   Dialog,
   DialogContent,
@@ -48,6 +49,9 @@ interface RitualProduct {
   productTag?: string
   productTagText?: string
   productTagStyle?: string
+  // Chosen in the ritual's admin form; absent = the shopper picks a size
+  ritualSize?: RitualSizeChoice
+  ritualImage?: string
   company: { name: string; slug: string }
 }
 
@@ -113,7 +117,11 @@ export default function RitualPage() {
   function handleAddRitualToCart() {
   if (!ritual || ritual.products.length === 0) return
 
-  const incoming = ritual.products.length
+  // A size chosen in admin that is hidden or out of stock is left out; no
+  // other size is ever added in its place
+  const buyable = ritual.products.filter((p) => p.ritualSize?.available !== false)
+  if (buyable.length === 0) return
+  const incoming = buyable.length
 
   // Rituals are exempt from the site-wide 5-item cart cap. The cap exists
   // to route large single-product bulk orders to a phone call, but a
@@ -121,7 +129,24 @@ export default function RitualPage() {
   // it would block the core "buy the whole set" flow this button exists
   // for. So we always add every product, no size limit.
   setAddingRitual(true)
-  ritual.products.forEach((product) => {
+  buyable.forEach((product) => {
+    const chosen = product.ritualSize?.size
+    if (chosen) {
+      addItem({
+        productId: product._id,
+        name: product.name,
+        price: chosen.price,
+        discountPrice: chosen.discountPrice,
+        image: product.image || "",
+        quantity: 1,
+        company: product.company,
+        selectedSize: chosen,
+        flashSale: product.ritualSize?.flashSale ?? undefined,
+        ritual: { slug: ritual.slug, name: ritual.name },
+      })
+      return
+    }
+
     // Packs and hidden sizes are never added from a ritual
     const buyableSizes = shopperSizes(product.sizes)
     const hasSizes = buyableSizes.length > 0
@@ -155,7 +180,10 @@ export default function RitualPage() {
   setAddingRitual(false)
   toast({
     title: "Ritual added to cart",
-    description: `All ${incoming} products from ${ritual.name} were added.`,
+    description:
+      incoming === ritual.products.length
+        ? `All ${incoming} products from ${ritual.name} were added.`
+        : `${incoming} of ${ritual.products.length} products from ${ritual.name} were added. The rest are unavailable.`,
   })
 }
 
@@ -191,6 +219,8 @@ export default function RitualPage() {
     )
   }
 
+  const unavailable = ritual.products.filter((p) => p.ritualSize?.available === false)
+  const buyableCount = ritual.products.length - unavailable.length
   const sortedSteps = [...ritual.steps].sort((a, b) => a.stepNumber - b.stepNumber)
 
   return (
@@ -311,7 +341,8 @@ export default function RitualPage() {
             name={product.name}
             price={product.price}
             discountPrice={product.discountPrice}
-            image={product.image}
+            image={product.ritualImage || product.image}
+            ritualSize={product.ritualSize}
             company={product.company}
             hasMultipleSizes={!!product.sizes?.length}
             sizes={product.sizes as any}
@@ -328,16 +359,21 @@ export default function RitualPage() {
       <div className="flex justify-center mt-10">
   <button
     onClick={handleAddRitualToCart}
-    disabled={addingRitual}
+    disabled={addingRitual || buyableCount === 0}
     className="ritual-cta inline-flex items-center justify-center gap-2.5 px-9 py-4 rounded-2xl font-bold text-base text-white transition-all duration-300 disabled:opacity-50 disabled:cursor-not-allowed"
   >
     <ShoppingBag className="h-5 w-5" />
     Add Ritual to Cart
     <span className="inline-flex items-center justify-center min-w-[24px] h-6 px-1.5 rounded-full bg-white/25 text-xs font-extrabold">
-      {ritual.products.length}
+      {buyableCount}
     </span>
   </button>
 </div>
+      {unavailable.length > 0 && (
+        <p className="mt-4 text-center text-sm text-[var(--color-text-muted)]" data-ritual-unavailable>
+          {`${unavailable.map((p) => p.name).join(", ")} ${unavailable.length === 1 ? "is" : "are"} unavailable right now and won’t be added.`}
+        </p>
+      )}
     </>
   )}
 </section>
