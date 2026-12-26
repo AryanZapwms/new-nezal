@@ -22,7 +22,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Sheet, SheetContent, SheetTrigger } from "@/components/ui/sheet";
+import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { Filter, X, Search, ChevronDown, ChevronUp, SlidersHorizontal } from "lucide-react";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -296,7 +296,7 @@ function ShopContent({ initialSearch = "", initialListing, initialCompanies }: S
     </div>
   );
 
-  const sidebarProps = { companies, filters, setFilter, sortBy, setSortBy: changeSort, clearFilters };
+  const sidebarProps = { companies, filters, setFilter, sortBy, setSortBy: changeSort, clearFilters, activeFilterCount };
 
   return (
     <main className="min-h-screen bg-gradient-to-br from-[#fafaf5] to-white">
@@ -312,6 +312,7 @@ function ShopContent({ initialSearch = "", initialListing, initialCompanies }: S
               </Button>
             </SheetTrigger>
             <SheetContent side="left" className="w-[85vw] overflow-y-auto border-r border-emerald-100 bg-white p-0">
+              <SheetTitle className="sr-only">Filters</SheetTitle>
               <FilterSidebar {...sidebarProps} />
             </SheetContent>
           </Sheet>
@@ -329,20 +330,15 @@ function ShopContent({ initialSearch = "", initialListing, initialCompanies }: S
         </div>
 
         {/* ── Layout ─────────────────────────────────────────────────────── */}
-        <div className="grid grid-cols-1 gap-10 md:grid-cols-4">
-
-          {/* Desktop sidebar */}
-          <aside className="hidden md:block">
-            <div className="sticky top-24 max-h-[calc(100vh-6rem)] overflow-y-auto rounded-2xl border border-emerald-100 bg-white/80 p-6 shadow-sm backdrop-blur-sm">
-              <FilterSidebar {...sidebarProps} />
-            </div>
-          </aside>
+        {/* From 768px up the filters open in a side panel from the Filters
+            button beside sort, so the grid uses the full width */}
+        <div>
 
           {/* Product area */}
-          <div className="md:col-span-3">
+          <div>
 
             {/* Desktop top bar */}
-            <div className="mb-6 hidden items-center justify-between md:flex ">
+            <div className="mb-6 hidden items-center justify-between gap-4 md:flex">
               <div className="relative w-72">
                 <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
                 <input
@@ -360,6 +356,26 @@ function ShopContent({ initialSearch = "", initialListing, initialCompanies }: S
                   </span>{" "}products found
                 </p>
                 <div className="h-5 w-px bg-gray-200" />
+                <Sheet>
+                  <SheetTrigger asChild>
+                    <Button variant="outline" className="gap-2 border-emerald-200 bg-white hover:bg-emerald-50" data-desktop-filters>
+                      <SlidersHorizontal className="h-4 w-4 text-emerald-700" />
+                      Filters
+                      {activeFilterCount > 0 && (
+                        <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-emerald-700 px-1.5 text-[11px] font-semibold text-white">
+                          {activeFilterCount}
+                        </span>
+                      )}
+                    </Button>
+                  </SheetTrigger>
+                  <SheetContent
+                    side="right"
+                    className="w-[420px] max-w-[90vw] overflow-y-auto border-l border-emerald-100 bg-white p-6 pt-12 sm:max-w-[420px]"
+                  >
+                    <SheetTitle className="sr-only">Filters</SheetTitle>
+                    <FilterSidebar {...sidebarProps} />
+                  </SheetContent>
+                </Sheet>
                 <Select value={sortBy} onValueChange={(v: SortOption) => changeSort(v)}>
                   <SelectTrigger className="w-[180px] border-gray-200 bg-white">
                     <SelectValue placeholder="Sort by" />
@@ -395,7 +411,7 @@ function ShopContent({ initialSearch = "", initialListing, initialCompanies }: S
             {/* Products grid — skeletons only when there's nothing to show yet;
                 otherwise the current grid stays, dimmed, until new results land */}
             {loading && filteredProducts.length === 0 ? (
-              <div className="grid grid-cols-2 gap-3 sm:gap-6 lg:grid-cols-3">
+              <div className="grid grid-cols-2 gap-3 sm:gap-6 md:grid-cols-3 xl:grid-cols-4">
                 {Array.from({ length: 8 }).map((_, i) => <SkeletonCard key={i} />)}
               </div>
             ) : filteredProducts.length === 0 ? (
@@ -421,7 +437,7 @@ function ShopContent({ initialSearch = "", initialListing, initialCompanies }: S
                   <motion.div
                     key={resultsVersion}
                     initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-                    className="grid grid-cols-2 gap-x-3 gap-y-5 sm:gap-x-6 sm:gap-y-8 lg:grid-cols-3 xl:grid-cols-4"
+                    className="grid grid-cols-2 gap-x-3 gap-y-5 sm:gap-x-6 sm:gap-y-8 md:grid-cols-3 xl:grid-cols-4"
                   >
                     {filteredProducts.map((product, idx) => (
                       <motion.div
@@ -523,7 +539,7 @@ function ShopPageFallback() {
   return (
     <main className="min-h-screen bg-gradient-to-br from-[#fafaf5] to-white">
       <div className="container-nezal py-10 md:py-16">
-        <div className="grid grid-cols-2 gap-3 sm:gap-6 lg:grid-cols-3 xl:grid-cols-4">
+        <div className="grid grid-cols-2 gap-3 sm:gap-6 md:grid-cols-3 xl:grid-cols-4">
           {Array.from({ length: 6 }).map((_, i) => (
             <div key={i} className="animate-pulse rounded-2xl bg-white p-4 shadow-sm">
               <div className="aspect-square w-full rounded-xl bg-gray-100" />
@@ -549,9 +565,10 @@ interface FilterSidebarProps {
   sortBy: SortOption;
   setSortBy: (v: SortOption) => void;
   clearFilters: () => void;
+  activeFilterCount: number;
 }
 
-function FilterSidebar({ companies, filters, setFilter, sortBy, setSortBy, clearFilters }: FilterSidebarProps) {
+function FilterSidebar({ companies, filters, setFilter, sortBy, setSortBy, clearFilters, activeFilterCount }: FilterSidebarProps) {
   const [open, setOpen] = useState({
     category: true, concern: true, skinType: false,
     collection: false, brand: false, price: false, sort: false,
@@ -566,6 +583,11 @@ function FilterSidebar({ companies, filters, setFilter, sortBy, setSortBy, clear
         <div className="flex items-center gap-2">
           <SlidersHorizontal className="h-4 w-4 text-emerald-700" />
           <span className="font-semibold text-gray-900">Filters</span>
+          {activeFilterCount > 0 && (
+            <span className="text-xs font-medium text-emerald-700" data-filter-count>
+              {activeFilterCount} active
+            </span>
+          )}
         </div>
         <button onClick={clearFilters} className="text-xs text-emerald-600 hover:underline">
           Clear all
