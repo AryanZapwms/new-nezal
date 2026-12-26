@@ -12,6 +12,7 @@ import { getActiveFlashSaleMap, applyFlashSaleToList } from "@/lib/flashSale";
 import { computeEffectiveSale } from "@/lib/sale";
 import { notifyProductWebhook } from "@/lib/shiprocket-webhooks";
 import { listProducts } from "@/lib/product-listing";
+import { parseShopFilters } from "@/lib/shop-filters";
 import { parseTagInput } from "@/lib/product-tags";
 import { parseBannerInput } from "@/lib/product-banner";
 import { prepareSizesForSave } from "@/lib/product-packs";
@@ -82,9 +83,15 @@ export async function GET(request: NextRequest) {
       includeInactive = !!session?.user && session.user.role === "admin";
     }
 
+    // Skin concern, skin type, soap collection and price
+    const parsedFilters = parseShopFilters(searchParams);
+    if (!parsedFilters.ok) {
+      return NextResponse.json({ error: parsedFilters.error }, { status: 400 });
+    }
+
     // Shared with the server-rendered shop pages — see lib/product-listing.ts
     return NextResponse.json(
-      await listProducts({ company, category, search, page, limit, exclude, sort, includeInactive })
+      await listProducts({ company, category, search, page, limit, exclude, sort, includeInactive, filters: parsedFilters.filters })
     );
   } catch (error) {
     console.error("Error fetching products:", error);

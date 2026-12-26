@@ -13,7 +13,9 @@ import { connectDB } from "@/lib/db"
 import { Product } from "@/lib/models/product"
 import { Company } from "@/lib/models/company"
 import { Category } from "@/lib/models/category"
+import { Concern } from "@/lib/models/concern"
 import { getActiveFlashSaleMap, applyFlashSaleToList } from "@/lib/flashSale"
+import { concernSlugs, hasConcernTag, matchesSkinType, sellingPrice, type ShopFilters } from "@/lib/shop-filters"
 
 // Simple in-memory cache for listing responses (per server process), shared
 // by the API route and the server-rendered shop pages.
@@ -33,6 +35,8 @@ function getCachedResponse(key: string) {
 }
 
 function setCachedResponse(key: string, data: any) {
+  // Filters and search make many different keys; don't let them pile up
+  if (apiCache.size >= 500) apiCache.clear()
   apiCache.set(key, { data, timestamp: Date.now() })
 }
 
@@ -56,6 +60,9 @@ function getSortStage(sort: string): Record<string, 1 | -1> {
   }
 }
 
+const LIST_FIELDS =
+  "name slug price discountPrice salePercentage image images stock sizes company category isActive createdAt isBestSeller productTag productTagText productTagStyle rating reviewCount"
+
 export interface ListProductsParams {
   company?: string | null
   category?: string | null
@@ -66,6 +73,8 @@ export interface ListProductsParams {
   sort?: string
   /** Only ever true for an authenticated admin — the API route checks that. */
   includeInactive?: boolean
+  /** The /shop filters, already checked by parseShopFilters (lib/shop-filters.ts) */
+  filters?: ShopFilters
 }
 
 export interface ProductListing {
@@ -82,10 +91,11 @@ export async function listProducts({
   exclude = null,
   sort = "manual",
   includeInactive = false,
+  filters = {},
 }: ListProductsParams): Promise<ProductListing> {
   await connectDB()
 
-  const cacheKey = getCacheKey({ company, category, search, page, limit, exclude, sort, includeInactive: String(includeInactive) } as any)
+  const cacheKey = getCacheKey({ company, category, search, page, limit, exclude, sort, includeInactive: String(includeInactive), filters } as any)
   // Admin lists (includeInactive) are always read fresh: they show live stock
   const cachedResponse = includeInactive ? null : getCachedResponse(cacheKey)
   if (cachedResponse) {
@@ -129,49 +139,73 @@ export async function listProducts({
     }
   }
 
+  if (filters.collectionSlug) query.collectionSlug = filters.collectionSlug
+
   const skip = (page - 1) * limit
+  const flashSaleMap = await getActiveFlashSaleMap()
+
+  // Matched here rather than by the database: these need the concern lists,
+  // free-text skin types or the current selling price (lib/shop-filters.ts)
+  const { concern, skinType, minPrice, maxPrice } = filters
+  const sortByPrice = sort === "price_asc" || sort === "price_desc"
+  const needsAll = !!(search || concern || skinType || sortByPrice || minPrice !== undefined || maxPrice !== undefined)
 
   let products: any[]
   let total: number
 
-  if (search) {
-    // Typo-tolerant search: pull everything matching the other filters,
-    // then let Fuse.js rank by closeness so "sleo vera" still finds "Aloe Vera".
-    const candidates = await Product.find(query)
+  if (needsAll) {
+    let matches: any[] = await Product.find(query)
       .populate("company", "name slug")
       .populate("category", "name slug")
-      .select("name slug price discountPrice salePercentage image images stock sizes company category isActive createdAt isBestSeller productTag productTagText productTagStyle rating reviewCount")
-      .sort({ createdAt: -1 })
+      .select(`${LIST_FIELDS} concerns skinTypes`)
+      .sort(search ? { createdAt: -1 } : getSortStage(sort))
       .lean()
 
-    const fuse = new Fuse(candidates, {
-      keys: [
-        { name: "name", weight: 0.7 },
-        { name: "company.name", weight: 0.3 },
-      ],
-      threshold: 0.4, // 0 = exact only, 1 = match almost anything
-      ignoreLocation: true, // typo can be anywhere in the word, not just start
-      minMatchCharLength: 2,
-    })
-
-    const fuzzyResults = fuse.search(search).map((r) => r.item)
-
-    if (sort === "price_asc") {
-      fuzzyResults.sort((a: any, b: any) => (a.price ?? 0) - (b.price ?? 0))
-    } else if (sort === "price_desc") {
-      fuzzyResults.sort((a: any, b: any) => (b.price ?? 0) - (a.price ?? 0))
-    } else if (sort === "name_asc") {
-      fuzzyResults.sort((a: any, b: any) => a.name.localeCompare(b.name))
+    if (concern) {
+      const slugs = concernSlugs(concern)
+      const docs = await Concern.find({ slug: { $in: slugs }, isActive: true }).select("products").lean()
+      const picked = new Set((docs as any[]).flatMap((c) => (c.products ?? []).map(String)))
+      matches = matches.filter((p) => picked.has(String(p._id)) || hasConcernTag(p.concerns, slugs))
+    }
+    if (skinType) matches = matches.filter((p) => matchesSkinType(p.skinTypes, skinType))
+    if (minPrice !== undefined || maxPrice !== undefined) {
+      matches = matches.filter((p) => {
+        const price = sellingPrice(p, flashSaleMap)
+        return price >= (minPrice ?? 0) && price <= (maxPrice ?? Infinity)
+      })
     }
 
-    total = fuzzyResults.length
-    products = fuzzyResults.slice(skip, skip + limit)
+    if (search) {
+      // Typo-tolerant search: let Fuse.js rank what's left by closeness, so
+      // "sleo vera" still finds "Aloe Vera".
+      const fuse = new Fuse(matches, {
+        keys: [
+          { name: "name", weight: 0.7 },
+          { name: "company.name", weight: 0.3 },
+        ],
+        threshold: 0.4, // 0 = exact only, 1 = match almost anything
+        ignoreLocation: true, // typo can be anywhere in the word, not just start
+        minMatchCharLength: 2,
+      })
+      matches = fuse.search(search).map((r) => r.item)
+      if (sort === "name_asc") matches.sort((x, y) => x.name.localeCompare(y.name))
+      if (sort === "newest") matches.sort((x, y) => new Date(y.createdAt).getTime() - new Date(x.createdAt).getTime())
+    }
+
+    if (sortByPrice) {
+      const direction = sort === "price_asc" ? 1 : -1
+      const prices = new Map(matches.map((p) => [p, sellingPrice(p, flashSaleMap)]))
+      matches.sort((x, y) => direction * (prices.get(x)! - prices.get(y)!))
+    }
+
+    total = matches.length
+    products = matches.slice(skip, skip + limit).map(({ concerns, skinTypes, ...p }) => p)
   } else {
     ;[products, total] = await Promise.all([
       Product.find(query)
         .populate("company", "name slug")
         .populate("category", "name slug")
-        .select("name slug price discountPrice salePercentage image images stock sizes company category isActive createdAt isBestSeller productTag productTagText productTagStyle rating reviewCount")
+        .select(LIST_FIELDS)
         .skip(skip)
         .limit(limit)
         .sort(getSortStage(sort))
@@ -182,7 +216,6 @@ export async function listProducts({
 
   // ── Merge in flash-sale pricing so every listing (shop, search, home, etc.)
   //    reflects an active sale automatically ──────────────────────────────
-  const flashSaleMap = await getActiveFlashSaleMap()
   const productsWithSales = applyFlashSaleToList(products, flashSaleMap)
 
   const responseData = {
