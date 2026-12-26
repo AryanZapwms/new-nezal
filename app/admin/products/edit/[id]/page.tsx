@@ -17,6 +17,8 @@ import SizeCard from "@/components/admin/size-card"
 import { ProductPacksField } from "@/components/admin/product-packs-field"
 import { isPackSize, removeUnsavedSize } from "@/lib/product-packs"
 import { ProductTagField, EMPTY_TAG_VALUE, tagFormError, tagFormValueOf, tagRequestFields, type TagFormValue } from "@/components/admin/product-tag-field"
+import { ProductBannerField, EMPTY_BANNER, bannerFormValueOf, type BannerFormValue } from "@/components/admin/product-banner-field"
+import { bannerError } from "@/lib/product-banner"
 
 interface Company { _id: string; name: string }
 interface Category {
@@ -148,6 +150,7 @@ export default function EditProductPage() {
   const [resultImageUrl, setResultImageUrl] = useState("")
   const [sizes, setSizes] = useState<Size[]>([])
   const [productTag, setProductTag] = useState<TagFormValue>(EMPTY_TAG_VALUE)
+  const [banner, setBanner] = useState<BannerFormValue>(EMPTY_BANNER)
   const [editingSizeIndex, setEditingSizeIndex] = useState<number | null>(null)
   const [sizeInput, setSizeInput] = useState<Size>(createEmptySize())
   const [keyIngInput, setKeyIngInput] = useState<KeyIngredient>({ name: "", benefit: "" })
@@ -176,6 +179,7 @@ export default function EditProductPage() {
       setResults(productData.results || [])
       setSizes(productData.sizes || [])
       setProductTag(tagFormValueOf(productData))
+      setBanner(bannerFormValueOf(productData.banner))
 
       let resolvedMainCategory = ""
       let resolvedCategory = ""
@@ -371,6 +375,8 @@ export default function EditProductPage() {
     if (!formData.mainCategory && !formData.category) { setMessage("Please select a category."); return }
     const tagError = tagFormError(productTag)
     if (tagError) { setMessage(tagError); return }
+    const bannerProblem = bannerError(banner)
+    if (bannerProblem) { setMessage(bannerProblem); return }
     setSubmitting(true); setMessage("")
     try {
       const bodyData = {
@@ -412,6 +418,7 @@ export default function EditProductPage() {
         expectedResults: formData.expectedResults,
         keyIngredients: formData.keyIngredients,
         ...tagRequestFields(productTag),
+        banner,
       }
       const res = await fetch(`/api/products/${productId}`, {
         method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(bodyData),
@@ -680,6 +687,11 @@ export default function EditProductPage() {
           {/* Product tag */}
           <SectionCard icon={Tag} title="Product tag" subtitle="The label in the top-right corner of the product image, on the product page and product cards">
             <ProductTagField value={productTag} onChange={setProductTag} isBestSeller={formData.isBestSeller} previewImage={imageUrls[0]} />
+          </SectionCard>
+
+          {/* Banner */}
+          <SectionCard icon={ImageIcon} title="Banner" subtitle="Optional — shown on this product's page, below the quantity and buy buttons">
+            <ProductBannerField value={banner} onChange={setBanner} />
           </SectionCard>
 
             {/* sizes */}

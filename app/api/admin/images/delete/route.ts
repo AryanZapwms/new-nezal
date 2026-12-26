@@ -15,7 +15,7 @@ const ALLOWED_LOCAL_FOLDERS = ["arrivals", "blogs", "carousel", "shop-by-concern
 async function isImageUsedInDB(imagePath: string): Promise<{ used: boolean; counts: Record<string, number> }> {
   const [productUsage, blogUsage, companyUsage] = await Promise.all([
     Product.find({
-      $or: [{ image: imagePath }, { images: imagePath }, { "results.image": imagePath }],
+      $or: [{ image: imagePath }, { images: imagePath }, { "results.image": imagePath }, { "banner.image": imagePath }, { "banner.mobileImage": imagePath }],
     }).countDocuments(),
     Blog.find({ image: imagePath }).countDocuments(),
     Company.find({

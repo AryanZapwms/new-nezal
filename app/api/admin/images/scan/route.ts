@@ -89,7 +89,7 @@ async function getBunnyImagesFromDB(): Promise<ImageFile[]> {
   }
 
   const [products, blogs, companies] = await Promise.all([
-    Product.find({}, "name image images results").lean(),
+    Product.find({}, "name image images results banner").lean(),
     Blog.find({}, "title image").lean(),
     Company.find({}, "name logo banner carouselImages newArrivals shopByConcern").lean(),
   ])
@@ -98,6 +98,8 @@ async function getBunnyImagesFromDB(): Promise<ImageFile[]> {
     addUrl(p.image, `Product: ${p.name}`)
     for (const img of p.images || []) addUrl(img, `Product: ${p.name}`)
     for (const r of p.results || []) addUrl(r.image, `Product: ${p.name}`)
+    addUrl(p.banner?.image, `Product: ${p.name}`)
+    addUrl(p.banner?.mobileImage, `Product: ${p.name}`)
   }
 
   for (const b of blogs as any[]) {
@@ -125,7 +127,7 @@ async function checkLocalImageUsage(images: ImageFile[]): Promise<void> {
   if (images.length === 0) return
 
   const [products, blogs, companies] = await Promise.all([
-    Product.find({}, "name image images results").lean(),
+    Product.find({}, "name image images results banner").lean(),
     Blog.find({}, "title image").lean(),
     Company.find({}, "name logo banner carouselImages newArrivals shopByConcern").lean(),
   ])
@@ -145,6 +147,8 @@ async function checkLocalImageUsage(images: ImageFile[]): Promise<void> {
     mark(p.image, `Product: ${p.name}`)
     for (const img of p.images || []) mark(img, `Product: ${p.name}`)
     for (const r of p.results || []) mark(r.image, `Product: ${p.name}`)
+    mark(p.banner?.image, `Product: ${p.name}`)
+    mark(p.banner?.mobileImage, `Product: ${p.name}`)
   }
 
   for (const b of blogs as any[]) mark(b.image, `Blog: ${b.title}`)

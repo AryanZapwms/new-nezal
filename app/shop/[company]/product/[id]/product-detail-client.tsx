@@ -27,6 +27,7 @@ import { sizeLabel } from "@/lib/size-label"
 import { resolveProductTag } from "@/lib/product-tags"
 import { useShiprocketCheckout } from "@/hooks/use-shiprocket-checkout"
 import { PackCards } from "@/components/pack-cards"
+import { ProductBanner } from "@/components/product-banner"
 import { buildPackOptions, isPackSize, percentOffOf, shopperSizesWithIndex, type PackOption } from "@/lib/product-packs"
 import type { ProductDetail as Product, ProductSize as Size } from "@/lib/product-detail"
 
@@ -1154,7 +1155,8 @@ const currentImage =
               )}
             </div>
 
-                
+            {/* Set per product in admin; nothing here when it's off or has no image */}
+            <ProductBanner banner={product.banner} />
 
             {/* Trust badges: one row of three at every width. Below md they're compact
                 and Easy Return comes first; every md: value matches what sm: set before,

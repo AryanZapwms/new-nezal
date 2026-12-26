@@ -13,6 +13,7 @@ import { computeEffectiveSale } from "@/lib/sale";
 import { notifyProductWebhook } from "@/lib/shiprocket-webhooks";
 import { listProducts } from "@/lib/product-listing";
 import { parseTagInput } from "@/lib/product-tags";
+import { parseBannerInput } from "@/lib/product-banner";
 import { prepareSizesForSave } from "@/lib/product-packs";
 
 // ── FIX: normalize any value (string with commas/newlines, or array) → string[] ──
@@ -122,6 +123,12 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: tagUpdate.error }, { status: 400 });
     }
 
+    // Banner: same rule, a request that doesn't mention it changes nothing
+    const bannerUpdate = parseBannerInput(body);
+    if (bannerUpdate && !bannerUpdate.ok) {
+      return NextResponse.json({ error: bannerUpdate.error }, { status: 400 });
+    }
+
     // Sizes and packs: checked, and packs priced from their base size
     let preparedSizes = sizes;
     if (sizes !== undefined && sizes !== null) {
@@ -191,6 +198,7 @@ export async function POST(request: Request) {
       gstPercent: gstPercent !== undefined && gstPercent !== "" ? Number(gstPercent) : null,
       hsn: typeof hsn === "string" ? hsn.trim() : "",
       ...(tagUpdate?.ok ? tagUpdate.set : {}),
+      ...(bannerUpdate?.ok ? bannerUpdate.set : {}),
     });
 
     await product.save();

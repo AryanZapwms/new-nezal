@@ -10,6 +10,8 @@ import "@/lib/models/category"
 import "@/lib/models/collection"
 import { getActiveFlashSaleMap, applyFlashSale } from "@/lib/flashSale"
 
+import type { ProductBannerData } from "@/lib/product-banner"
+
 interface ProductResult { image: string; title: string; text: string }
 
 export interface ProductSize {
@@ -64,6 +66,7 @@ export interface ProductDetail {
   productTag?: string
   productTagText?: string
   productTagStyle?: string
+  banner?: ProductBannerData
   flashSale?: {
     saleId: string
     saleName: string

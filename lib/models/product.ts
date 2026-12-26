@@ -1,7 +1,21 @@
 // lib/models/product.ts
 import mongoose from "mongoose"
 import { CUSTOM_TAG_MAX_LENGTH, PRESET_TAG_IDS } from "../product-tags"
+import { BANNER_ALT_MAX } from "../product-banner"
 import { PACK_LABEL_MAX, PACK_MAX, PACK_MIN, PACK_OFFER_MAX, PACK_PERCENT_MAX } from "../product-packs"
+
+// Optional banner on the product page. No defaults: a product without one has
+// no `banner` field. Rules: lib/product-banner.ts.
+const bannerSchema = new mongoose.Schema(
+  {
+    enabled: Boolean,
+    image: { type: String, trim: true },
+    mobileImage: { type: String, trim: true },
+    alt: { type: String, trim: true, maxlength: BANNER_ALT_MAX },
+    link: { type: String, trim: true },
+  },
+  { _id: false }
+)
 
 const productSchema = new mongoose.Schema(
   {
@@ -258,6 +272,8 @@ gstPercent: {
       type: String,
       enum: [...PRESET_TAG_IDS],
     },
+
+    banner: { type: bannerSchema, default: undefined },
 
     // ─── Sale mechanisms ─────────────────────────────────────────────────
     // Three sale sources exist: direct (this product), collection (parent
