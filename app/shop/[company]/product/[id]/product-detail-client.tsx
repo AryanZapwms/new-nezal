@@ -857,14 +857,13 @@ const currentImage =
                 <h2 className="min-w-0 flex-1 text-xl md:text-2xl lg:text-3xl font-bold leading-tight" style={{ color: "#1e3a28" }}>
                   {product.name}
                 </h2>
-                {/* Wishlist heart beside the name — mobile only; from 640px up the
-                    full-width wishlist button sits with the Add to Cart buttons.
-                    44px tap area; the negative margin centres it on the first line. */}
+                {/* Wishlist heart beside the name, at every width. 44px tap area;
+                    the negative margin centres it on the first line. */}
                 <WishlistButton
                   productId={product._id}
                   productName={product.name}
                   productPrice={displayPrice}
-                  className="sm:hidden -mt-2.5 -mr-2 flex h-11 w-11 flex-shrink-0 items-center justify-center"
+                  className="-mt-2.5 md:-mt-2 lg:-mt-1 -mr-2 flex h-11 w-11 flex-shrink-0 items-center justify-center"
                 />
               </div>
               <ProductDescription description={product.description} className="mt-2" />
@@ -1130,13 +1129,6 @@ const currentImage =
                   Buy this product on Amazon
                 </a>
               )}
-            
-              <WishlistButton
-                productId={product._id}
-                productName={product.name}
-                productPrice={displayPrice}
-                className="w-full flex items-center justify-center gap-2 py-2.5 sm:py-3.5 rounded-xl text-sm font-medium border-2"
-              />
             </div>
 
                 
