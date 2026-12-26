@@ -734,7 +734,7 @@ const amountLeftForFreeShipping =
 <div className="space-y-3">
   {items.map((item) => (
     <div
-      key={item.productId}
+      key={cartItemKey(item)}
       className="flex items-start gap-3 rounded-xl border border-[#2d8116] bg-[#ebffe6] p-3"
     >
       {/* Product Image */}

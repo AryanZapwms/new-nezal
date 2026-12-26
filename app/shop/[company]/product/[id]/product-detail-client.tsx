@@ -23,6 +23,7 @@ import ProductDescription from "@/components/ProductDescription"
 import ProductSections from "@/components/ProductSections"
 import { WishlistButton } from "@/components/wishlist-button"
 import { ProductTagLabel } from "@/components/product-tag-label"
+import { sizeLabel } from "@/lib/size-label"
 import { resolveProductTag } from "@/lib/product-tags"
 import { useShiprocketCheckout } from "@/hooks/use-shiprocket-checkout"
 import { PackCards } from "@/components/pack-cards"
@@ -515,7 +516,7 @@ const ProductDetailClient = memo(function ProductDetailClient({ product, initial
   flashSale: selectedIsPack ? undefined : product.flashSale,
 }, getEngageDetails(product))
     // addItem() fires the AddToCart pixel and Engage 360 addtocart events itself (lib/store/cart-store.ts)
-    toast({ title: "Added to cart!", description: `${quantity} × ${product.name}${selectedSize ? ` (${selectedSize.size}${selectedSize.unit})` : ""} added.` })
+    toast({ title: "Added to cart!", description: `${quantity} × ${product.name}${selectedSize ? ` (${sizeLabel(selectedSize)})` : ""} added.` })
     setQuantity(1)
   }
 

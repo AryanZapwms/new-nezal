@@ -35,6 +35,8 @@ import { BRAND } from "@/lib/config"
 import { ClearCartOnSuccess } from "@/components/clear-cart-on-success"
 import { ClearBuyNowOnSuccess } from "@/components/clear-buy-now-on-success"
 import { MetaPurchaseTracker } from "@/components/meta-purchase-tracker"
+import { OrderSummaryTotals, formatRupees } from "@/components/order-summary-totals"
+import { sizeLabel } from "@/lib/size-label"
 import {
   isCheckoutOrderConfirmed,
   sendCheckoutPurchaseOnce,
@@ -325,11 +327,11 @@ function OrderConfirmed({ order, buyNow }: { order: any; buyNow: boolean }) {
                       <p className="text-sm font-medium truncate" style={{ color: "#1e3a28" }}>{name}</p>
                       <p className="text-xs" style={{ color: "#9cad9e" }}>
                         Qty {item.quantity || 1}
-                        {item.selectedSize ? ` · ${item.selectedSize.size}${item.selectedSize.unit ?? ""}` : ""}
+                        {sizeLabel(item.selectedSize) ? ` · ${sizeLabel(item.selectedSize)}` : ""}
                       </p>
                     </div>
                     <p className="text-sm font-semibold shrink-0" style={{ color: "#1e3a28" }}>
-                      ₹{((item.price || 0) * (item.quantity || 1)).toFixed(0)}
+                      {formatRupees((item.price || 0) * (item.quantity || 1))}
                     </p>
                   </div>
                 )
@@ -341,14 +343,15 @@ function OrderConfirmed({ order, buyNow }: { order: any; buyNow: boolean }) {
               )}
             </div>
 
-            <div className="flex items-center justify-between pt-4 mt-4 border-t" style={{ borderColor: "#e8f0e9" }}>
-              <span className="text-sm font-medium" style={{ color: "#6b7c70" }}>
-                {isCod ? "To pay on delivery" : "Total paid"}
-              </span>
-              <span className="text-lg font-bold" style={{ color: "#1e3a28" }}>
-                ₹{(order.totalAmount || 0).toFixed(0)}
-              </span>
-            </div>
+            <OrderSummaryTotals
+              items={items}
+              discountAmount={order.discountAmount}
+              couponCode={order.couponCode}
+              shippingAmount={order.shippingAmount}
+              codCharge={order.codCharge}
+              totalAmount={order.totalAmount}
+              totalLabel={isCod ? "To pay on delivery" : "Total paid"}
+            />
           </div>
         )}
 

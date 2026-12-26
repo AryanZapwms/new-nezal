@@ -10,6 +10,8 @@ import { CheckCircle2, Package, Truck, Mail, ArrowRight, Copy, Check } from "luc
 import { useCartStore } from "@/lib/store/cart-store"
 import { useBuyNowStore } from "@/lib/store/buy-now-store"
 import { useCheckoutStore } from "@/lib/store/checkout-store"
+import { OrderSummaryTotals, formatRupees } from "@/components/order-summary-totals"
+import { sizeLabel } from "@/lib/size-label"
 
 declare global {
   interface Window {
@@ -23,13 +25,17 @@ interface OrderItem {
   image?: string
   quantity?: number
   price?: number
-  selectedSize?: { size: string; unit: string }
+  selectedSize?: { size?: string; unit?: string }
 }
 
 interface OrderData {
   _id: string
   items?: OrderItem[]
   totalAmount?: number
+  shippingAmount?: number
+  codCharge?: number
+  discountAmount?: number
+  couponCode?: string | null
   paymentMethod?: string
   shippingAddress?: { name?: string; city?: string; state?: string }
   user?: { email?: string }
@@ -175,11 +181,11 @@ export default function OrderSuccessPage() {
                       <p className="text-sm font-medium truncate" style={{ color: "#1e3a28" }}>{name}</p>
                       <p className="text-xs" style={{ color: "#9cad9e" }}>
                         Qty {item.quantity || 1}
-                        {item.selectedSize ? ` · ${item.selectedSize.size}${item.selectedSize.unit}` : ""}
+                        {sizeLabel(item.selectedSize) ? ` · ${sizeLabel(item.selectedSize)}` : ""}
                       </p>
                     </div>
                     <p className="text-sm font-semibold shrink-0" style={{ color: "#1e3a28" }}>
-                      ₹{((item.price || 0) * (item.quantity || 1)).toFixed(0)}
+                      {formatRupees((item.price || 0) * (item.quantity || 1))}
                     </p>
                   </div>
                 )
@@ -191,12 +197,15 @@ export default function OrderSuccessPage() {
               )}
             </div>
 
-            <div className="flex items-center justify-between pt-4 mt-4 border-t" style={{ borderColor: "#e8f0e9" }}>
-              <span className="text-sm font-medium" style={{ color: "#6b7c70" }}>Total paid</span>
-              <span className="text-lg font-bold" style={{ color: "#1e3a28" }}>
-                ₹{(orderData.totalAmount || 0).toFixed(0)}
-              </span>
-            </div>
+            <OrderSummaryTotals
+              items={orderData.items!}
+              discountAmount={orderData.discountAmount}
+              couponCode={orderData.couponCode}
+              shippingAmount={orderData.shippingAmount}
+              codCharge={orderData.codCharge}
+              totalAmount={orderData.totalAmount}
+              totalLabel={orderData.paymentMethod === "cod" ? "To pay on delivery" : "Total paid"}
+            />
           </div>
         )}
 
