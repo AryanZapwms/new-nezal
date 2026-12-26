@@ -117,6 +117,8 @@ export default function RitualProductCard({
     setSelectedSize(s)
   }
 
+  const ritualTag = resolveProductTag({ productTag, productTagText, productTagStyle })
+
   return (
     <div
       className="group relative flex cursor-pointer flex-col overflow-hidden rounded-2xl border bg-white transition-all duration-300 hover:-translate-y-1 hover:shadow-xl"
@@ -130,22 +132,27 @@ export default function RitualProductCard({
       >
         <div className="pointer-events-none absolute inset-0 z-[1] bg-gradient-to-b from-transparent via-transparent to-black/5" />
 
-        {discount > 0 && (
-          <div className="absolute right-3 top-3 z-20 rounded-full bg-gradient-to-r from-red-500 to-red-600 px-2.5 py-1 text-xs font-semibold text-white shadow-md">
-            {discount}% OFF
-          </div>
-        )}
-
-        {/* Product tag — top-right; below the discount / Out of Stock row when either shows */}
-        <ProductTagLabel
-          tag={resolveProductTag({ productTag, productTagText, productTagStyle })}
-          size="card"
-          className={`absolute right-3 z-20 max-w-[calc(100%-1.5rem)] ${discount > 0 || selectedIsOutOfStock ? "top-[44px]" : "top-3"}`}
-        />
-
-        {selectedIsOutOfStock && (
-          <div className="absolute left-3 top-3 z-20 rounded-full bg-neutral-800/80 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wide text-white">
-            Out of Stock
+        {/* One row across the top: the product tag, then Out of Stock, top-left;
+            the discount top-right. When both don't fit on a narrow card the
+            discount moves to a second line, so the tag is never cut short or
+            covered. */}
+        {(ritualTag || selectedIsOutOfStock || discount > 0) && (
+          <div className="pointer-events-none absolute inset-x-3 top-3 z-20 flex flex-wrap items-start gap-1.5">
+            {(ritualTag || selectedIsOutOfStock) && (
+              <div className="flex max-w-full flex-col items-start gap-1.5" data-card-top-left>
+                <ProductTagLabel tag={ritualTag} size="card" wrap />
+                {selectedIsOutOfStock && (
+                  <div className="rounded-full bg-neutral-800/80 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wide text-white">
+                    Out of Stock
+                  </div>
+                )}
+              </div>
+            )}
+            {discount > 0 && (
+              <div className="ml-auto rounded-full bg-gradient-to-r from-red-500 to-red-600 px-2.5 py-1 text-xs font-semibold text-white shadow-md">
+                {discount}% OFF
+              </div>
+            )}
           </div>
         )}
 

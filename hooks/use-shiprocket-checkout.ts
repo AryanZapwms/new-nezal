@@ -163,8 +163,15 @@ export function useShiprocketCheckout() {
   // `event` is threaded straight through to HeadlessCheckout.addToCart(),
   // per Shiprocket's own integration example — first argument, same as
   // their vanilla-JS sample passes the click event.
+  // successPath: where Shiprocket sends the customer after payment.
+  // Shop Now uses /checkout/success/buy-now, which leaves the saved cart alone.
   const initiateCheckout = useCallback(
-    async (event: React.SyntheticEvent, cartItems: ShiprocketCheckoutInputItem[], fallbackPath: string) => {
+    async (
+      event: React.SyntheticEvent,
+      cartItems: ShiprocketCheckoutInputItem[],
+      fallbackPath: string,
+      successPath = "/checkout/success"
+    ) => {
       setStarting(true)
 
       try {
@@ -190,8 +197,8 @@ export function useShiprocketCheckout() {
           body: JSON.stringify({
             cartItems: toShiprocketCartItems(cartItems),
             // Where Shiprocket sends the customer after payment (appending
-            // ?oid=...&ost=SUCCESS) — see app/checkout/success/page.tsx.
-            redirectPath: "/checkout/success",
+            // ?oid=...&ost=SUCCESS) — see app/checkout/success/checkout-success.tsx.
+            redirectPath: successPath,
             metaEventId,
           }),
         }).catch((error) => {

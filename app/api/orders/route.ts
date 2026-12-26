@@ -222,7 +222,11 @@ const realShippingBreakdown = shippingBreakdown ?? {
     const cartIdentity: CartIdentity = user
       ? { kind: "user", userId: user._id.toString() }
       : { kind: "guest", guestToken: request.cookies.get(CART_TOKEN_COOKIE)?.value || null };
-    const { cart: orderCart, newGuestToken } = await getOrCreateActiveCart(cartIdentity);
+    // A Shop Now order (buyNow) buys one item, not the saved cart: it isn't
+    // linked to the cart, so nothing converts the cart for it.
+    const linkedCart = body.buyNow === true ? null : await getOrCreateActiveCart(cartIdentity);
+    const orderCart = linkedCart?.cart;
+    const newGuestToken = linkedCart?.newGuestToken;
 
     const order = await Order.create({
       orderNumber,
@@ -243,11 +247,11 @@ const realShippingBreakdown = shippingBreakdown ?? {
       orderStatus: "pending",
       totalTaxableValue: Math.round(totalTaxableValue * 100) / 100,
       totalGstAmount: Math.round(totalGstAmount * 100) / 100,
-      cartId: orderCart._id,
+      cartId: orderCart?._id,
     });
 
     if ((paymentMethod || "cod") === "cod") {
-      await markCartConverted(orderCart._id, order._id);
+      await markCartConverted(orderCart?._id, order._id);
     }
 
     if (user) await syncUserContactFromOrder(user._id, mappedAddress);

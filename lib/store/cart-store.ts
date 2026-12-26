@@ -71,6 +71,28 @@ const cloneSize = (size?: Size) => {
   return { size: label, unit, quantity, price, discountPrice, stock, sku }
 }
 
+// The Meta AddToCart and Engage 360 addtocart events. addItem() sends them;
+// the product page's Shop Now sends them too without adding to the cart.
+export function trackAddToCartEvents(item: CartItem, details?: EngageProductDetails) {
+  trackAddToCart(item.productId, item.name, item.discountPrice || item.price, item.quantity)
+  engageTrack(
+    "addtocart",
+    engageProduct({
+      productId: item.productId,
+      name: item.name,
+      price: item.discountPrice || item.price,
+      fullPrice: item.price,
+      image: item.image,
+      companySlug: item.company?.slug,
+      firstname: getEngageSignedInFirstName(),
+      ...details,
+    })
+  )
+}
+
+// A copy of an item with only the size fields the cart keeps
+export const cloneCartItem = (item: CartItem): CartItem => ({ ...item, selectedSize: cloneSize(item.selectedSize) })
+
 const matchItem = (item: CartItem, productId: string, selectedSize?: Size) => {
   if (item.productId !== productId) return false
   return isSameSize(item.selectedSize, selectedSize)
@@ -105,20 +127,7 @@ export const useCartStore = create<CartStore>()(
     return { items: [...state.items, { ...item, selectedSize: cloneSize(item.selectedSize) }] }
   })
 
-  trackAddToCart(item.productId, item.name, item.discountPrice || item.price, item.quantity)
-  engageTrack(
-    "addtocart",
-    engageProduct({
-      productId: item.productId,
-      name: item.name,
-      price: item.discountPrice || item.price,
-      fullPrice: item.price,
-      image: item.image,
-      companySlug: item.company?.slug,
-      firstname: getEngageSignedInFirstName(),
-      ...details,
-    })
-  )
+  trackAddToCartEvents(item, details)
 },
 
       removeItem: (productId: string, selectedSize?: Size) => {

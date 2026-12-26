@@ -13,6 +13,7 @@ import { Ritual } from "@/lib/models/ritual"
 import { Review } from "@/lib/models/review"
 // Registered for the nested populate({ path: "productId", populate: { path: "company" } })
 import { Product } from "@/lib/models/product"
+import { sizeLabel as formatSizeLabel } from "@/lib/size-label"
 import "@/lib/models/company"
 import { getActiveFlashSaleMap, applyFlashSaleToList, type FlashSaleInfo } from "@/lib/flashSale"
 
@@ -84,7 +85,7 @@ export async function getHeroProducts({
 
       // Derive a simple size label from the first size variant, if any
       const firstSize = product.sizes?.[0]
-      const sizeLabel = firstSize ? `${firstSize.size}${firstSize.unit}` : undefined
+      const sizeLabel = firstSize ? formatSizeLabel(firstSize) || undefined : undefined
 
       return {
         ...h,

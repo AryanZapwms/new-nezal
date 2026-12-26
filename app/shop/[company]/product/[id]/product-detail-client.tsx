@@ -10,7 +10,8 @@ import { FormEvent, MouseEvent, useCallback, useEffect, useRef, useState, useMem
 import Image from "next/image"
 import { useSession } from "next-auth/react"
 import { Star, ShoppingCart, Zap, Heart, Truck, RotateCcw, Leaf, Tag, ChevronLeft, ChevronRight, BadgeCheck, Clock, Package, Loader2 } from "lucide-react"
-import { useCartStore } from "@/lib/store/cart-store"
+import { useCartStore, trackAddToCartEvents, type CartItem } from "@/lib/store/cart-store"
+import { useBuyNowStore } from "@/lib/store/buy-now-store"
 import ProductCard from "@/components/product-card"
 import FAQ from "@/components/FAQ"
 import { fetchWithCache } from "@/lib/cacheClient"
@@ -22,6 +23,7 @@ import ProductDescription from "@/components/ProductDescription"
 import ProductSections from "@/components/ProductSections"
 import { WishlistButton } from "@/components/wishlist-button"
 import { ProductTagLabel } from "@/components/product-tag-label"
+import { sizeLabel } from "@/lib/size-label"
 import { resolveProductTag } from "@/lib/product-tags"
 import { useShiprocketCheckout } from "@/hooks/use-shiprocket-checkout"
 import { PackCards } from "@/components/pack-cards"
@@ -322,6 +324,7 @@ const ProductDetailClient = memo(function ProductDetailClient({ product, initial
   const { toast } = useToast()
   const addItem = useCartStore((state) => state.addItem)
   const getTotalItems = useCartStore((state) => state.getTotalItems)
+  const setBuyNowItem = useBuyNowStore((state) => state.setItem)
   const router = useRouter()
   // startingCheckout and checkoutScriptLoading drive the Shop Now / Buy Now button spinners
   const { initiateCheckout, starting: startingCheckout, scriptLoading: checkoutScriptLoading } = useShiprocketCheckout()
@@ -342,6 +345,12 @@ const ProductDetailClient = memo(function ProductDetailClient({ product, initial
   const [reviews] = useState<ProductReview[]>(() => (initialReviews?.reviews || []).map(parseProductReview))
   const [reviewSummary] = useState<ReviewSummary>(() => parseReviewSummary(initialReviews?.summary))
   const [submittingReview, setSubmittingReview] = useState(false)
+  // The full reviews section (rating bars, the Write a Review form and the
+  // reviews) is closed until the shopper opens it. It stays in the page HTML
+  // while closed (only hidden), so the review text the server sends, which
+  // search engines read, is unchanged.
+  const [reviewsOpen, setReviewsOpen] = useState(false)
+  const reviewsRef = useRef<HTMLElement>(null)
   const [ratingInput, setRatingInput] = useState<RatingKey | 0>(0)
   const [hoverRating, setHoverRating] = useState<RatingKey | 0>(0)
   const [comment, setComment] = useState("")
@@ -507,7 +516,7 @@ const ProductDetailClient = memo(function ProductDetailClient({ product, initial
   flashSale: selectedIsPack ? undefined : product.flashSale,
 }, getEngageDetails(product))
     // addItem() fires the AddToCart pixel and Engage 360 addtocart events itself (lib/store/cart-store.ts)
-    toast({ title: "Added to cart!", description: `${quantity} × ${product.name}${selectedSize ? ` (${selectedSize.size}${selectedSize.unit})` : ""} added.` })
+    toast({ title: "Added to cart!", description: `${quantity} × ${product.name}${selectedSize ? ` (${sizeLabel(selectedSize)})` : ""} added.` })
     setQuantity(1)
   }
 
@@ -525,28 +534,31 @@ const ProductDetailClient = memo(function ProductDetailClient({ product, initial
     return
   }
 
-  // Already starting checkout: don't add the item to the cart a second time
+  // Already starting checkout: don't start (or count) it a second time
   if (isOutOfStock || startingCheckout) return
 
-addItem({
-  productId: product._id,
-  name: product.name,
-  price: currentPrice,
-  discountPrice: currentDiscountPrice,
-  image: product.image,
-  quantity,
-  company: product.company || { name: "Unknown", slug: "unknown" },
-  selectedSize: selectedSize
-    ? { ...selectedSize, discountPrice: currentDiscountPrice }
-    : undefined,
-  flashSale: selectedIsPack ? undefined : product.flashSale,
-}, getEngageDetails(product))
-
-// Shiprocket checkout needs the FULL current cart (same as /checkout
-// itself reads via useCartStore) — getState() for a synchronous read
-// right after addItem(), since the subscribed `items` elsewhere on this
-// page won't reflect this addItem() call until the next render.
-initiateCheckout(event, useCartStore.getState().items, "/checkout")
+  // Shop Now buys ONLY this size or pack and quantity. The saved cart is
+  // never changed: the item is kept for this tab (lib/store/buy-now-store.ts),
+  // replacing any earlier Shop Now choice, in case checkout falls back to our
+  // own /checkout?buy-now=1. Shiprocket returns to /checkout/success/buy-now,
+  // which leaves the saved cart alone too.
+  const buyNowItem: CartItem = {
+    productId: product._id,
+    name: product.name,
+    price: currentPrice,
+    discountPrice: currentDiscountPrice,
+    image: product.image,
+    quantity,
+    company: product.company || { name: "Unknown", slug: "unknown" },
+    selectedSize: selectedSize
+      ? { ...selectedSize, discountPrice: currentDiscountPrice }
+      : undefined,
+    flashSale: selectedIsPack ? undefined : product.flashSale,
+  }
+  setBuyNowItem(buyNowItem)
+  // The same AddToCart events as before, once per click
+  trackAddToCartEvents(buyNowItem, getEngageDetails(product))
+  initiateCheckout(event, [buyNowItem], "/checkout?buy-now=1", "/checkout/success/buy-now")
 }
 
   const handleSubmitReview = async (event: FormEvent<HTMLFormElement>) => {
@@ -596,6 +608,17 @@ initiateCheckout(event, useCartStore.getState().items, "/checkout")
       setSubmittingReview(false)
     }
   }
+
+  // The "N reviews" link by the name, and a #reviews link from elsewhere,
+  // open the section and scroll to it
+  const showReviews = useCallback(() => {
+    setReviewsOpen(true)
+    requestAnimationFrame(() => reviewsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }))
+  }, [])
+
+  useEffect(() => {
+    if (window.location.hash === "#reviews") showReviews()
+  }, [showReviews])
 
   const ratingPercentage = useCallback(
     (rating: RatingKey) => {
@@ -852,14 +875,13 @@ const currentImage =
                 <h2 className="min-w-0 flex-1 text-xl md:text-2xl lg:text-3xl font-bold leading-tight" style={{ color: "#1e3a28" }}>
                   {product.name}
                 </h2>
-                {/* Wishlist heart beside the name — mobile only; from 640px up the
-                    full-width wishlist button sits with the Add to Cart buttons.
-                    44px tap area; the negative margin centres it on the first line. */}
+                {/* Wishlist heart beside the name, at every width. 44px tap area;
+                    the negative margin centres it on the first line. */}
                 <WishlistButton
                   productId={product._id}
                   productName={product.name}
                   productPrice={displayPrice}
-                  className="sm:hidden -mt-2.5 -mr-2 flex h-11 w-11 flex-shrink-0 items-center justify-center"
+                  className="-mt-2.5 md:-mt-2 lg:-mt-1 -mr-2 flex h-11 w-11 flex-shrink-0 items-center justify-center"
                 />
               </div>
               <ProductDescription description={product.description} className="mt-2" />
@@ -873,6 +895,11 @@ const currentImage =
               <StarRating rating={reviewSummary.averageRating} size={16} />
               <a
                 href="#reviews"
+                onClick={(e) => {
+                  e.preventDefault()
+                  showReviews()
+                }}
+                aria-controls="reviews-panel"
                 className="text-sm underline underline-offset-2"
                 style={{ color: "#2a5c3a" }}
               >
@@ -1125,13 +1152,6 @@ const currentImage =
                   Buy this product on Amazon
                 </a>
               )}
-            
-              <WishlistButton
-                productId={product._id}
-                productName={product.name}
-                productPrice={displayPrice}
-                className="w-full flex items-center justify-center gap-2 py-2.5 sm:py-3.5 rounded-xl text-sm font-medium border-2"
-              />
             </div>
 
                 
@@ -1210,11 +1230,38 @@ const currentImage =
         {/* ══════════════════════════════════════════════ */}
         {/* REVIEWS SECTION                               */}
         {/* ══════════════════════════════════════════════ */}
-        <section id="reviews" className="mt-10">
-          <h2 className="text-2xl font-bold mb-6" style={{ color: "#1e3a28" }}>
-            Customer Reviews
-          </h2>
+        <section id="reviews" ref={reviewsRef} className="mt-10 scroll-mt-28">
+          <div
+            className="flex flex-wrap items-center justify-between gap-x-6 gap-y-4 rounded-2xl border p-4 sm:p-6"
+            style={{ backgroundColor: "#ffffff", borderColor: "#dde8de" }}
+          >
+            <div className="min-w-0">
+              <h2 className="text-xl sm:text-2xl font-bold" style={{ color: "#1e3a28" }}>
+                Customer Reviews
+              </h2>
+              <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
+                <span className="text-2xl sm:text-3xl font-extrabold leading-none" style={{ color: "#1e3a28" }}>
+                  {reviewSummary.averageRating.toFixed(1)}
+                </span>
+                <StarRating rating={reviewSummary.averageRating} size={18} />
+                <span className="text-sm" style={{ color: "#6b7c70" }} data-review-count>
+                  {reviewSummary.total} review{reviewSummary.total !== 1 ? "s" : ""}
+                </span>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setReviewsOpen((open) => !open)}
+              aria-expanded={reviewsOpen}
+              aria-controls="reviews-panel"
+              className="w-full sm:w-auto rounded-xl border-2 px-6 py-3 text-sm font-semibold transition-all active:scale-95"
+              style={{ borderColor: "#1e3a28", color: reviewsOpen ? "#1e3a28" : "#ffffff", backgroundColor: reviewsOpen ? "#ffffff" : "#1e3a28" }}
+            >
+              {reviewsOpen ? "Hide reviews" : "See reviews"}
+            </button>
+          </div>
 
+          <div id="reviews-panel" hidden={!reviewsOpen} className="mt-6">
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
 
             {/* Summary */}
@@ -1402,6 +1449,7 @@ const currentImage =
                 </div>
               )}
             </div>
+          </div>
           </div>
         </section>
 
