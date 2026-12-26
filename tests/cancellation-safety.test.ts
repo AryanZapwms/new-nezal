@@ -30,6 +30,7 @@ const signIn = (email: string) => vi.mocked(getServerSession).mockResolvedValue(
 
 beforeAll(async () => {
   vi.stubEnv("SHIPROCKET_WEBHOOK_SECRET", SECRET)
+  vi.stubEnv("GMAIL_EMAIL", "shop@nezal.test")
   await connectTestDb()
   await Order.init()
 })
@@ -235,7 +236,7 @@ describe("arriving together", () => {
     expect(sendEmail).toHaveBeenCalledTimes(2)
   })
 
-  it("the same for a customer's cancellation, which sends no email, even if pressed twice", async () => {
+  it("the same for a customer's cancellation, which emails the customer nothing, even if pressed twice", async () => {
     signIn("buyer@nezal.test")
     for (const fields of [{}, PAID.razorpay]) {
       const order = await make(fields)
@@ -244,9 +245,10 @@ describe("arriving together", () => {
       expect(statuses[0]).toBe(200)
       expect([400, 409]).toContain(statuses[1])
       expect(cancelShiprocketOrder).toHaveBeenCalledTimes(1)
-      expect(await reload(order)).toMatchObject({ orderStatus: "cancelled", needsReview: false, cancellation: { status: "completed", reason: "Other" } })
+      expect(await reload(order)).toMatchObject({ orderStatus: "cancelled", cancellation: { status: "completed", reason: "Other" } })
     }
-    expect(sendEmail).not.toHaveBeenCalled()
+    // The paid one: the admin is told once (tests/order-review.test.ts)
+    expect(vi.mocked(sendEmail).mock.calls.map(([email]: any[]) => email.to)).toEqual(["shop@nezal.test"])
   })
 
   it("a completed return refunds and emails once", async () => {

@@ -115,7 +115,7 @@ async function seed() {
   const order: any = await Order.create({
     orderNumber: "FAKE-1", guestEmail: "guest@fake.test", guestName: "Guest", totalAmount: 100, subtotal: 100,
     items: [{ product: product._id, quantity: 1, price: 100 }],
-    paymentMethod: "cod", paymentStatus: "pending", orderStatus: "pending",
+    paymentMethod: "cod", paymentStatus: "pending", orderStatus: "pending", needsReview: true, reviewNotes: ["Check"],
     shippingAddress: { name: "Guest", phone: "9000000000", address: "1 Fake Street", city: "Pune", state: "Maharashtra", pincode: "411001" },
   } as any)
   // For the status sync, which needs a linked shipment
@@ -181,6 +181,7 @@ const ADMIN_ONLY: Case[] = [
   { path: "admin/images/delete", method: "DELETE", body: () => ({ path: IMG }) },
   { path: "admin/orders/[id]", method: "DELETE", params: () => ({ id: ids.order }) },
   { path: "admin/orders/[id]/cancellation", method: "PUT", params: () => ({ id: ids.order }), body: () => ({ action: "admin_cancel" }) },
+  { path: "admin/orders/[id]/review", method: "POST", params: () => ({ id: ids.order }), body: () => ({ note: "Done", reasons: ["Check"] }) },
   { path: "admin/orders/[id]/ship", method: "POST", params: () => ({ id: ids.order }) },
   {
     path: "admin/orders/[id]/shipping-address", method: "PATCH", params: () => ({ id: ids.order }),
