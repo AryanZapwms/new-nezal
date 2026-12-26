@@ -192,9 +192,13 @@ ccavenueBankRefNo: { type: String, default: null },
       receivedBy: { type: String },   // admin's email
       receivedAt: { type: Date },     // when the admin confirmed it
       receivedFrom: { type: String }, // state before "received", for undo
-      batch: { type: String },
+      // From Shiprocket's payout file (lib/cod-payout.ts); "reference" is then the UTR
+      crfId: { type: String },
+      receivedAmount: { type: Number },
+      receivedNote: { type: String },  // why an admin accepted a different amount
+      batch: { type: String },         // one confirmation; for a payout file, the CodPayoutUpload id
       history: {
-        type: [{ _id: false, from: String, to: String, at: Date, by: String, receivedOn: Date, reference: String }],
+        type: [{ _id: false, from: String, to: String, at: Date, by: String, receivedOn: Date, reference: String, crfId: String, amount: Number, note: String }],
         default: undefined,
       },
     },

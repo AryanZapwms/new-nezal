@@ -31,6 +31,9 @@ export interface CodHistoryEntry {
   by: string
   receivedOn?: string | Date | null
   reference?: string | null
+  crfId?: string | null
+  amount?: number | null
+  note?: string | null
 }
 
 export interface CodTracking {
@@ -42,6 +45,9 @@ export interface CodTracking {
   receivedBy?: string | null
   receivedAt?: string | Date | null
   receivedFrom?: string | null
+  crfId?: string | null
+  receivedAmount?: number | null
+  receivedNote?: string | null
   history?: CodHistoryEntry[] | null
 }
 
@@ -121,6 +127,10 @@ export const UNPAID_COD_FILTER = {
     { paymentStatus: { $nin: ["completed", "refunded"] }, "codTracking.status": { $nin: ["collected", "received"] } },
   ],
 }
+
+/** The unpaid list: orders collected more than this many days ago but not received. */
+export const DEFAULT_UNPAID_DAYS = 14
+export const MAX_UNPAID_DAYS = 365
 
 /** The field for a COD order that has just been placed. */
 export function newCodTracking(now = new Date()) {
