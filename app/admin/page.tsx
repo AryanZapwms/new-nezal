@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react"
 import Image from "next/image"
 import { useRouter } from "next/navigation"
+import { INDIA_TIME_ZONE } from "@/lib/india-time"
 import { useSession } from "next-auth/react"
 import { format } from "date-fns"
 import type { DateRange } from "react-day-picker"
@@ -59,16 +60,25 @@ import {
   Users,
 } from "lucide-react"
 
+type Sum = { orders: number; amount: number }
+
 type AnalyticsResponse = {
   overview: {
-    totalOrders: number
-    totalRevenue: number
+    placed: Sum
+    sales: Sum
+    prepaid: Sum
+    codReceived: Sum
+    codDue: Sum
+    codNotSet: Sum
+    leftOut: { cancelled: Sum; returned: Sum; failed: Sum; unpaid: Sum }
     totalProducts: number
     totalUsers: number
   }
   filters: {
-    startDate: string
-    endDate: string
+    firstDay: string
+    lastDay: string
+    days: number
+    chartStep: "hour" | "day" | "month"
   }
   companyPerformance: {
     companies: Array<{
@@ -80,7 +90,7 @@ type AnalyticsResponse = {
       orders: number
       averageOrderValue: number
       growth: number | null
-      monthlyRevenue: Array<{ date: string; revenue: number }>
+      trend: Array<{ key: string; label: string; revenue: number }>
     }>
     totalRevenue: number
     totalOrders: number
@@ -106,7 +116,7 @@ type AnalyticsResponse = {
       growth: number | null
     }>
   }
-  revenueByMonth: Array<{ date: string; revenue: number; orders: number }>
+  salesTrend: Array<{ key: string; label: string; revenue: number; orders: number }>
   topProducts: Array<{
     id: string
     name: string
@@ -153,7 +163,7 @@ type AnalyticsResponse = {
     totalAmount: number
     paymentStatus: string
     createdAt: string
-    user?: { name?: string }
+    customerName: string
   }>
   orderStatusBreakdown: Array<{ _id: string; count: number }>
   paymentStatusBreakdown: Array<{ _id: string; count: number }>
@@ -165,9 +175,9 @@ type AnalyticsResponse = {
     previousAverageOrderValue: number
     averageOrderValueChange: number | null
     highValueCustomers: number
-    averageClv: number
+    averageSpend: number
   }
-  paymentAnalytics: Array<{ method: string; orders: number; revenue: number; averageOrderValue: number; successRate: number }>
+  paymentAnalytics: Array<{ method: string; orders: number; revenue: number; averageOrderValue: number; salesRate: number }>
   timeAnalytics: {
     hourly: Array<{ hour: number; orders: number; revenue: number }>
     weekday: Array<{ weekday: number; orders: number; revenue: number }>
@@ -210,13 +220,9 @@ type AnalyticsResponse = {
       company: { id: string; name: string; slug: string; logo?: string }
     }>
   }
-  customerRangeStats: Array<{ userId: string; orders: number; revenue: number }>
 }
 
-type CompanyChartPoint = {
-  date: string
-  label: string
-} & Record<string, number>
+type CompanyChartPoint = Record<string, string | number>
 
 const currencyFormatter = new Intl.NumberFormat("en-IN", {
   style: "currency",
@@ -233,6 +239,12 @@ const compactCurrencyFormatter = new Intl.NumberFormat("en-IN", {
 
 const numberFormatter = new Intl.NumberFormat("en-IN")
 
+// Order and review dates as days in India, wherever the browser is
+const formatIndiaDay = (value: string) =>
+  new Date(value).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric", timeZone: INDIA_TIME_ZONE })
+// A "YYYY-MM-DD" day, with no time zone involved
+const formatDay = (day: string, pattern = "dd MMM yyyy") => format(new Date(`${day}T00:00:00`), pattern)
+
 const weekdayLabels = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
 
 // Emerald-forward palette so charts feel native to the brand instead of default recharts blues
@@ -240,6 +252,16 @@ const companyColors = ["#1e6636", "#2563eb", "#f59e0b", "#ef4444", "#8b5cf6", "#
 
 // Shared card class so every Card on this dashboard matches the rest of the admin panel
 const cardCls = "border-gray-200 rounded-2xl shadow-sm"
+
+// Next to every title: which orders or items the figures below it cover
+function Scope({ children }: { children: string }) {
+  return (
+    <span data-scope className="ml-2 inline-block rounded-full bg-gray-100 px-2 py-0.5 align-middle text-xs font-medium text-gray-600">
+      {children}
+    </span>
+  )
+}
+const ALL_TIME = "All time"
 
 export default function AdminDashboard() {
   const router = useRouter()
@@ -249,18 +271,20 @@ export default function AdminDashboard() {
   const [error, setError] = useState<string | null>(null)
   const [rangePreset, setRangePreset] = useState("3m")
   const [customRange, setCustomRange] = useState<DateRange | undefined>()
+  // The dates being picked: they only count once Apply is pressed
+  const [draftRange, setDraftRange] = useState<DateRange | undefined>()
   const [selectedCompanies, setSelectedCompanies] = useState<string[]>([])
   const [companyChartType, setCompanyChartType] = useState<"line" | "area" | "bar">("line")
   const [productCompanyFilter, setProductCompanyFilter] = useState("all")
   const [productLimit, setProductLimit] = useState(10)
 
   const presetOptions = [
-    { label: "7D", value: "7d" },
-    { label: "30D", value: "30d" },
-    { label: "3M", value: "3m" },
-    { label: "6M", value: "6m" },
-    { label: "1Y", value: "1y" },
-    { label: "Custom", value: "custom" },
+    { label: "Today", value: "today", name: "Today" },
+    { label: "7D", value: "7d", name: "Last 7 days" },
+    { label: "30D", value: "30d", name: "Last 30 days" },
+    { label: "3M", value: "3m", name: "Last 90 days" },
+    { label: "6M", value: "6m", name: "Last 180 days" },
+    { label: "1Y", value: "1y", name: "Last 365 days" },
   ]
 
   useEffect(() => {
@@ -290,11 +314,12 @@ export default function AdminDashboard() {
         const params = new URLSearchParams()
         params.set("range", rangePreset)
         if (rangePreset === "custom" && customRange?.from && customRange?.to) {
-          params.set("start", customRange.from.toISOString())
-          params.set("end", customRange.to.toISOString())
+          params.set("start", format(customRange.from, "yyyy-MM-dd"))
+          params.set("end", format(customRange.to, "yyyy-MM-dd"))
         }
         const response = await fetch(`/api/admin/analytics?${params.toString()}`, {
           signal: controller.signal,
+          cache: "no-store",
         })
         if (!response.ok) {
           throw new Error("Failed to fetch analytics")
@@ -307,7 +332,9 @@ export default function AdminDashboard() {
           setAnalytics(null)
         }
       } finally {
-        setLoading(false)
+        // A period chosen in the meantime is still loading: showing the page now
+        // would put the earlier figures under the new period
+        if (!controller.signal.aborted) setLoading(false)
       }
     }
 
@@ -336,9 +363,8 @@ export default function AdminDashboard() {
       return ""
     }
     try {
-      const start = format(new Date(analytics.filters.startDate), "dd MMM yyyy")
-      const end = format(new Date(analytics.filters.endDate), "dd MMM yyyy")
-      return `${start} - ${end}`
+      const { firstDay, lastDay } = analytics.filters
+      return firstDay === lastDay ? formatDay(firstDay) : `${formatDay(firstDay)} - ${formatDay(lastDay)}`
     } catch (rangeError) {
       return ""
     }
@@ -363,39 +389,19 @@ export default function AdminDashboard() {
     if (!selectedCompanyIds.length) {
       return []
     }
-    const dateSet = new Set<string>()
-    analytics.companyPerformance.companies.forEach((company) => {
-      if (!selectedCompanyIds.includes(company.companyId)) {
-        return
-      }
-      company.monthlyRevenue.forEach((entry) => {
-        dateSet.add(entry.date)
-      })
-    })
-    const dates = Array.from(dateSet).sort((a, b) => new Date(a).getTime() - new Date(b).getTime())
-    return dates.map((date) => {
-      const label = format(new Date(date), "MMM yyyy")
-      const point: CompanyChartPoint = { date, label }
-      selectedCompanyIds.forEach((companyId) => {
-        const company = analytics.companyPerformance.companies.find((item) => item.companyId === companyId)
-        const revenueValue = company?.monthlyRevenue.find((item) => item.date === date)?.revenue ?? 0
-        point[companyId] = revenueValue
-      })
-      return point
-    })
+    // Every company has the same points, so they line up by position
+    const selected = analytics.companyPerformance.companies.filter((company) => selectedCompanyIds.includes(company.companyId))
+    return (selected[0]?.trend ?? []).map((point, index) => ({
+      label: point.label,
+      ...Object.fromEntries(selected.map((company) => [company.companyId, company.trend[index].revenue])),
+    }))
   }, [analytics, selectedCompanyIds])
 
   const revenueChartData = useMemo(() => {
     if (!analytics) {
       return []
     }
-    return [...analytics.revenueByMonth]
-      .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime())
-      .map((item) => ({
-        name: format(new Date(item.date), "MMM yyyy"),
-        revenue: item.revenue,
-        orders: item.orders,
-      }))
+    return analytics.salesTrend.map((item) => ({ name: item.label, revenue: item.revenue, orders: item.orders }))
   }, [analytics])
 
   const hourlyChartData = useMemo(() => {
@@ -451,17 +457,16 @@ export default function AdminDashboard() {
 
   const topStates = useMemo(() => analytics?.geography.states.slice(0, 5) ?? [], [analytics])
   const topCities = useMemo(() => analytics?.geography.topCities.slice(0, 5) ?? [], [analytics])
-  const topCustomerRanges = useMemo(() => analytics?.customerRangeStats.slice(0, 8) ?? [], [analytics])
 
   const peakHour = useMemo(() => {
-    if (!analytics?.timeAnalytics.hourly.length) {
+    if (!analytics?.timeAnalytics.hourly.some((item) => item.revenue > 0)) {
       return null
     }
     return analytics.timeAnalytics.hourly.reduce((best, item) => (item.revenue > (best?.revenue ?? 0) ? item : best), analytics.timeAnalytics.hourly[0])
   }, [analytics])
 
   const peakWeekday = useMemo(() => {
-    if (!analytics?.timeAnalytics.weekday.length) {
+    if (!analytics?.timeAnalytics.weekday.some((item) => item.revenue > 0)) {
       return null
     }
     return analytics.timeAnalytics.weekday.reduce((best, item) => (item.revenue > (best?.revenue ?? 0) ? item : best), analytics.timeAnalytics.weekday[0])
@@ -470,6 +475,8 @@ export default function AdminDashboard() {
   const aovChange = analytics?.companyPerformance.averageOrderValueChange ?? null
   const AovChangeIcon = (aovChange !== null && aovChange < 0 ? TrendingDown : TrendingUp) ?? TrendingUp
   const aovChangeVariant = aovChange !== null && aovChange < 0 ? "destructive" : "secondary"
+
+  const scope = rangePreset === "custom" ? dateRangeLabel : presetOptions.find((preset) => preset.value === rangePreset)?.name ?? dateRangeLabel
 
   if (status === "loading") {
     return (
@@ -507,8 +514,9 @@ export default function AdminDashboard() {
     setRangePreset(value)
   }
 
-  const handleCustomSelect = (range: DateRange | undefined) => {
-    setCustomRange(range)
+  const applyCustomRange = () => {
+    if (!draftRange?.from) return
+    setCustomRange({ from: draftRange.from, to: draftRange.to ?? draftRange.from })
     setRangePreset("custom")
   }
 
@@ -542,15 +550,15 @@ export default function AdminDashboard() {
       return
     }
     const header = ["Period", ...selectedIds.map((id) => companyNameMap.get(id) ?? id)]
-    const rows = companyComparisonData.map((row) => [row.label, ...selectedIds.map((id) => String(row[id] ?? 0))])
+    const rows = companyComparisonData.map((row) => [row.label, ...selectedIds.map((id) => String(row[id] ?? 0))].map(String))
     const escape = (value: string) => `"${value.replace(/"/g, '""')}"`
     const csv = [header, ...rows]
       .map((line) => line.map((value) => escape(value)).join(","))
       .join("\n")
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" })
     const url = URL.createObjectURL(blob)
-    const start = format(new Date(analytics.filters.startDate), "yyyyMMdd")
-    const end = format(new Date(analytics.filters.endDate), "yyyyMMdd")
+    const start = formatDay(analytics.filters.firstDay, "yyyyMMdd")
+    const end = formatDay(analytics.filters.lastDay, "yyyyMMdd")
     const anchor = document.createElement("a")
     anchor.href = url
     anchor.setAttribute("download", `company-revenue-${start}-${end}.csv`)
@@ -559,6 +567,10 @@ export default function AdminDashboard() {
     document.body.removeChild(anchor)
     URL.revokeObjectURL(url)
   }
+
+  const { overview } = analytics
+  const { leftOut } = overview
+  const leftOutOrders = overview.placed.orders - overview.sales.orders
 
   const companyTotalsRevenue = selectedCompanyIds.reduce((sum, companyId) => {
     const company = analytics.companyPerformance.companies.find((item) => item.companyId === companyId)
@@ -599,14 +611,24 @@ export default function AdminDashboard() {
             </div>
             <Popover>
               <PopoverTrigger asChild>
-                <Button size="sm" variant="outline" className="border-gray-200 text-gray-600">
-                  {customRange?.from && customRange?.to
+                <Button
+                  size="sm"
+                  variant="outline"
+                  aria-pressed={rangePreset === "custom"}
+                  className={rangePreset === "custom" ? "border-emerald-700 bg-emerald-700 text-white hover:bg-emerald-800 hover:text-white" : "border-gray-200 text-gray-600"}
+                >
+                  {rangePreset === "custom" && customRange?.from && customRange?.to
                     ? `${format(customRange.from, "dd MMM")} - ${format(customRange.to, "dd MMM")}`
                     : "Select range"}
                 </Button>
               </PopoverTrigger>
               <PopoverContent className="w-auto p-0" align="end">
-                <Calendar mode="range" selected={customRange} onSelect={handleCustomSelect} numberOfMonths={2} />
+                <Calendar mode="range" selected={draftRange} onSelect={setDraftRange} numberOfMonths={2} />
+                <div className="flex justify-end border-t border-gray-100 p-3">
+                  <Button size="sm" disabled={!draftRange?.from} onClick={applyCustomRange} className="bg-emerald-700 hover:bg-emerald-800">
+                    Apply
+                  </Button>
+                </div>
               </PopoverContent>
             </Popover>
             <Button
@@ -624,12 +646,16 @@ export default function AdminDashboard() {
         {/* ── Overview stat cards ──────────────────────────── */}
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
           {[
-            { label: "Total orders", value: numberFormatter.format(analytics.overview.totalOrders), sub: "Orders in selected period", icon: Package, dot: "bg-gray-400" },
-            { label: "Total revenue", value: currencyFormatter.format(analytics.overview.totalRevenue), sub: "Completed payments", icon: TrendingUp, dot: "bg-emerald-500" },
-            { label: "Total products", value: numberFormatter.format(analytics.overview.totalProducts), sub: "Active listings", icon: MonitorDot, dot: "bg-blue-500" },
-            { label: "Total users", value: numberFormatter.format(analytics.overview.totalUsers), sub: "Registered customers", icon: Users, dot: "bg-amber-500" },
+            { label: "Orders placed", scope, value: numberFormatter.format(overview.placed.orders), sub: `${numberFormatter.format(overview.sales.orders)} counted in sales`, icon: Package, dot: "bg-gray-400" },
+            { label: "Sales", scope, value: currencyFormatter.format(overview.sales.amount), sub: "Paid online and COD, without cancelled, failed or returned", icon: TrendingUp, dot: "bg-emerald-500" },
+            { label: "Money received", scope, value: currencyFormatter.format(overview.prepaid.amount + overview.codReceived.amount), sub: `Online ${currencyFormatter.format(overview.prepaid.amount)}, COD ${currencyFormatter.format(overview.codReceived.amount)}`, icon: BarChart3, dot: "bg-emerald-500" },
+            { label: "COD not yet received", scope, value: currencyFormatter.format(overview.codDue.amount), sub: `${numberFormatter.format(overview.codDue.orders)} orders, to collect or with Shiprocket`, icon: Package, dot: "bg-amber-500" },
+            { label: "COD status not set", scope, value: currencyFormatter.format(overview.codNotSet.amount), sub: `${numberFormatter.format(overview.codNotSet.orders)} older orders, received or not is unknown`, icon: Package, dot: "bg-gray-400" },
+            { label: "Left out of sales", scope, value: `${numberFormatter.format(leftOutOrders)} orders`, sub: `Cancelled ${leftOut.cancelled.orders}, returned ${leftOut.returned.orders}, failed ${leftOut.failed.orders}, not paid ${leftOut.unpaid.orders}`, icon: TrendingDown, dot: "bg-rose-500" },
+            { label: "Total products", scope: ALL_TIME, value: numberFormatter.format(overview.totalProducts), sub: "Active listings", icon: MonitorDot, dot: "bg-blue-500" },
+            { label: "Total users", scope: ALL_TIME, value: numberFormatter.format(overview.totalUsers), sub: "Registered customers", icon: Users, dot: "bg-amber-500" },
           ].map((stat) => (
-            <div key={stat.label} className="bg-white rounded-2xl border border-gray-200 p-4">
+            <div key={stat.label} data-stat={stat.label} className="bg-white rounded-2xl border border-gray-200 p-4">
               <div className="flex items-center justify-between mb-2">
                 <div className="flex items-center gap-1.5">
                   <span className={`w-1.5 h-1.5 rounded-full ${stat.dot}`} />
@@ -637,8 +663,9 @@ export default function AdminDashboard() {
                 </div>
                 <stat.icon className="h-4 w-4 text-gray-300" />
               </div>
-              <p className="text-2xl font-bold text-gray-900 tabular-nums">{stat.value}</p>
-              <p className="text-xs text-gray-400 mt-0.5">{stat.sub}</p>
+              <p data-value className="text-2xl font-bold text-gray-900 tabular-nums">{stat.value}</p>
+              <p className="text-xs text-gray-500 mt-0.5">{stat.sub}</p>
+              <p className="mt-2 -ml-2"><Scope>{stat.scope}</Scope></p>
             </div>
           ))}
         </div>
@@ -648,8 +675,8 @@ export default function AdminDashboard() {
             <CardHeader className="space-y-4">
               <div className="flex flex-col gap-2 md:flex-row md:items-center md:justify-between">
                 <div>
-                  <CardTitle>Company Revenue Comparison</CardTitle>
-                  <p className="text-sm text-muted-foreground">Multi-company revenue trends with monthly granularity</p>
+                  <CardTitle>Company Revenue Comparison<Scope>{scope}</Scope></CardTitle>
+                  <p className="text-sm text-muted-foreground">Product sales by {analytics.filters.chartStep}, before delivery, COD charges and discounts</p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                   <Select value={companyChartType} onValueChange={(value) => setCompanyChartType(value as typeof companyChartType)}>
@@ -692,7 +719,7 @@ export default function AdminDashboard() {
               <div className="flex flex-wrap gap-4 text-sm text-muted-foreground">
                 <span className="flex items-center gap-2">
                   <BarChart3 className="h-4 w-4 text-foreground" />
-                  Total revenue: {currencyFormatter.format(companyTotalsRevenue)}
+                  Product sales: {currencyFormatter.format(companyTotalsRevenue)}
                 </span>
                 <span className="flex items-center gap-2">
                   <TrendingUp className="h-4 w-4 text-foreground" />
@@ -782,15 +809,15 @@ export default function AdminDashboard() {
           </Card>
           <Card className={cardCls}>
             <CardHeader>
-              <CardTitle>Company Rankings</CardTitle>
+              <CardTitle>Company Rankings<Scope>{scope}</Scope></CardTitle>
             </CardHeader>
             <CardContent className="space-y-4">
               <div className="flex items-center justify-between text-sm text-muted-foreground">
-                <span>Total revenue</span>
+                <span>Product sales</span>
                 <span className="font-semibold text-foreground">{currencyFormatter.format(analytics.companyPerformance.totalRevenue)}</span>
               </div>
               <div className="flex items-center justify-between text-sm text-muted-foreground">
-                <span>Total orders</span>
+                <span>Orders in sales</span>
                 <span className="font-semibold text-foreground">{numberFormatter.format(analytics.companyPerformance.totalOrders)}</span>
               </div>
               <div className="space-y-3 max-h-[600px] overflow-y-auto">
@@ -809,8 +836,8 @@ export default function AdminDashboard() {
                         </div>
                       </div>
                       <div className={`flex items-center gap-1 text-sm font-medium ${growthColor}`}>
-                        <GrowthIcon className="h-3 w-3" />
-                        {growth === null ? "—" : `${growth > 0 ? "+" : ""}${growth.toFixed(1)}%`}
+                        {company.growth !== null && <GrowthIcon className="h-3 w-3" />}
+                        {company.growth === null ? "—" : `${growth > 0 ? "+" : ""}${growth.toFixed(1)}%`}
                       </div>
                     </div>
                   )
@@ -823,7 +850,7 @@ export default function AdminDashboard() {
         <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
           <Card className={cardCls}>
             <CardHeader>
-              <CardTitle>Revenue Distribution</CardTitle>
+              <CardTitle>Revenue Distribution<Scope>{scope}</Scope></CardTitle>
             </CardHeader>
             <CardContent className="h-[320px]">
               {marketShareData.length ? (
@@ -845,7 +872,7 @@ export default function AdminDashboard() {
           </Card>
           <Card className={cardCls}>
             <CardHeader>
-              <CardTitle>Product Performance by Company</CardTitle>
+              <CardTitle>Product Performance by Company<Scope>{ALL_TIME}</Scope></CardTitle>
             </CardHeader>
             <CardContent className="overflow-x-auto">
               {analytics.topProductCompanies.length ? (
@@ -896,8 +923,8 @@ export default function AdminDashboard() {
           <Card className={cardCls}>
             <CardHeader className="flex flex-row items-center justify-between">
               <div>
-                <CardTitle>Top Selling Products</CardTitle>
-                <p className="text-sm text-muted-foreground">Best performers across all companies</p>
+                <CardTitle>Top Selling Products<Scope>{scope}</Scope></CardTitle>
+                <p className="text-sm text-muted-foreground">Best performers across all companies. Ratings are all time.</p>
               </div>
               <div className="flex items-center gap-2">
                 <Select value={productCompanyFilter} onValueChange={setProductCompanyFilter}>
@@ -961,7 +988,7 @@ export default function AdminDashboard() {
                             <p className="font-semibold">{currencyFormatter.format(product.revenue)}</p>
                           </div>
                           <div className={`flex items-center gap-1 text-xs font-semibold ${growthColor}`}>
-                            <GrowthIcon className="h-3 w-3" />
+                            {product.growth !== null && <GrowthIcon className="h-3 w-3" />}
                             {product.growth === null ? "—" : `${growth > 0 ? "+" : ""}${growth.toFixed(1)}%`}
                           </div>
                           <div>
@@ -981,7 +1008,7 @@ export default function AdminDashboard() {
           </Card>
           <Card className={cardCls}>
             <CardHeader>
-              <CardTitle>Top Customers</CardTitle>
+              <CardTitle>Top Customers<Scope>{scope}</Scope></CardTitle>
             </CardHeader>
             <CardContent className="space-y-4">
               {analytics.topCustomers.length ? (
@@ -1007,7 +1034,7 @@ export default function AdminDashboard() {
         <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
           <Card className={`xl:col-span-2 ${cardCls}`}>
             <CardHeader>
-              <CardTitle>Total Sales Trend</CardTitle>
+              <CardTitle>Total Sales Trend<Scope>{scope}</Scope></CardTitle>
             </CardHeader>
             <CardContent className="h-[320px]">
               {revenueChartData.length ? (
@@ -1016,7 +1043,7 @@ export default function AdminDashboard() {
                     <CartesianGrid strokeDasharray="3 3" />
                     <XAxis dataKey="name" tickLine={false} axisLine={false} />
                     <YAxis tickLine={false} axisLine={false} tickFormatter={(value) => compactCurrencyFormatter.format(value)} />
-                    <Tooltip formatter={(value: number) => currencyFormatter.format(value)} />
+                    <Tooltip formatter={(value, name) => (name === "Orders" ? numberFormatter : currencyFormatter).format(Number(value))} />
                     <Legend />
                     <Line type="monotone" dataKey="revenue" stroke={companyColors[0]} strokeWidth={2} dot={false} name="Revenue" />
                     <Line type="monotone" dataKey="orders" stroke={companyColors[1]} strokeWidth={2} dot={false} name="Orders" yAxisId={1} />
@@ -1030,7 +1057,7 @@ export default function AdminDashboard() {
           </Card>
           <Card className={cardCls}>
             <CardHeader>
-              <CardTitle>Order Status</CardTitle>
+              <CardTitle>Order Status<Scope>{scope}</Scope></CardTitle>
             </CardHeader>
             <CardContent className="h-[320px]">
               {analytics.orderStatusBreakdown.length ? (
@@ -1055,7 +1082,7 @@ export default function AdminDashboard() {
         <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
           <Card className={cardCls}>
             <CardHeader>
-              <CardTitle>Payment Analytics</CardTitle>
+              <CardTitle>Payment Analytics<Scope>{scope}</Scope></CardTitle>
             </CardHeader>
             <CardContent className="space-y-4">
               {analytics.paymentAnalytics.length ? (
@@ -1064,12 +1091,12 @@ export default function AdminDashboard() {
                     <div key={method.method} className="rounded-lg border border-gray-200 px-3 py-2">
                       <div className="flex items-center justify-between">
                         <span className="text-sm font-semibold text-foreground">{method.method.toUpperCase()}</span>
-                        <span className="text-xs text-muted-foreground">Success {method.successRate.toFixed(1)}%</span>
+                        <span className="text-xs text-muted-foreground">{method.salesRate.toFixed(1)}% counted in sales</span>
                       </div>
                       <div className="mt-2 grid grid-cols-2 gap-2 text-xs text-muted-foreground">
-                        <span>Orders</span>
+                        <span>Orders placed</span>
                         <span className="text-right text-foreground font-semibold">{numberFormatter.format(method.orders)}</span>
-                        <span>Revenue</span>
+                        <span>Sales</span>
                         <span className="text-right text-foreground font-semibold">{currencyFormatter.format(method.revenue)}</span>
                         <span>Avg order value</span>
                         <span className="text-right text-foreground font-semibold">{currencyFormatter.format(method.averageOrderValue)}</span>
@@ -1084,7 +1111,7 @@ export default function AdminDashboard() {
           </Card>
           <Card className={cardCls}>
             <CardHeader>
-              <CardTitle>Customer Acquisition</CardTitle>
+              <CardTitle>Customer Acquisition<Scope>{scope}</Scope></CardTitle>
             </CardHeader>
             <CardContent className="space-y-4">
               <div className="grid grid-cols-2 gap-3 text-sm">
@@ -1097,12 +1124,12 @@ export default function AdminDashboard() {
                   <p className="text-lg font-semibold">{numberFormatter.format(analytics.customerAnalytics.returningCustomers)}</p>
                 </div>
                 <div className="rounded-lg border border-gray-200 p-3">
-                  <p className="text-xs text-muted-foreground">High value customers</p>
+                  <p className="text-xs text-muted-foreground">Customers at or above average spend</p>
                   <p className="text-lg font-semibold">{numberFormatter.format(analytics.customerAnalytics.highValueCustomers)}</p>
                 </div>
                 <div className="rounded-lg border border-gray-200 p-3">
-                  <p className="text-xs text-muted-foreground">Average CLV</p>
-                  <p className="text-lg font-semibold">{currencyFormatter.format(analytics.customerAnalytics.averageClv)}</p>
+                  <p className="text-xs text-muted-foreground">Average spend per customer</p>
+                  <p className="text-lg font-semibold">{currencyFormatter.format(analytics.customerAnalytics.averageSpend)}</p>
                 </div>
               </div>
               <div className="space-y-2">
@@ -1120,7 +1147,7 @@ export default function AdminDashboard() {
           </Card>
           <Card className={cardCls}>
             <CardHeader>
-              <CardTitle>Peak Performance</CardTitle>
+              <CardTitle>Peak Performance<Scope>{scope}</Scope></CardTitle>
             </CardHeader>
             <CardContent className="space-y-4">
               <div className="rounded-lg border border-gray-200 p-3">
@@ -1146,7 +1173,8 @@ export default function AdminDashboard() {
         <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
           <Card className={cardCls}>
             <CardHeader>
-              <CardTitle>Order Timing</CardTitle>
+              <CardTitle>Order Timing<Scope>{scope}</Scope></CardTitle>
+              <p className="text-sm text-muted-foreground">Orders in sales by hour and weekday, India time</p>
             </CardHeader>
             <CardContent className="space-y-6">
               <div className="h-[150px]">
@@ -1183,7 +1211,7 @@ export default function AdminDashboard() {
           </Card>
           <Card className={cardCls}>
             <CardHeader>
-              <CardTitle>Geographic Performance</CardTitle>
+              <CardTitle>Geographic Performance<Scope>{scope}</Scope></CardTitle>
             </CardHeader>
             <CardContent className="space-y-6">
               <div className="flex items-center justify-between text-sm text-muted-foreground">
@@ -1235,7 +1263,7 @@ export default function AdminDashboard() {
         <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
           <Card className={cardCls}>
             <CardHeader className="flex flex-row items-center justify-between">
-              <CardTitle>Inventory Health</CardTitle>
+              <CardTitle>Inventory Health<Scope>{ALL_TIME}</Scope></CardTitle>
               <Badge variant="outline" className="gap-1 border-gray-200">
                 <PieChartIcon className="h-3 w-3" />
                 {analytics.inventory.summary.inStock + analytics.inventory.summary.lowStock + analytics.inventory.summary.outOfStock}
@@ -1284,7 +1312,7 @@ export default function AdminDashboard() {
           </Card>
           <Card className={cardCls}>
             <CardHeader>
-              <CardTitle>Customer Satisfaction</CardTitle>
+              <CardTitle>Customer Satisfaction<Scope>{ALL_TIME}</Scope></CardTitle>
             </CardHeader>
             <CardContent className="space-y-4">
               <div className="flex items-center justify-between">
@@ -1307,7 +1335,7 @@ export default function AdminDashboard() {
                   <div key={feedback.id} className="rounded-lg border border-gray-200 p-3 text-sm">
                     <div className="flex items-center justify-between text-xs text-muted-foreground">
                       <span>{feedback.userName ?? "Anonymous"}</span>
-                      <span>{format(new Date(feedback.createdAt), "dd MMM yyyy")}</span>
+                      <span>{formatIndiaDay(feedback.createdAt)}</span>
                     </div>
                     <p className="mt-2 text-sm text-foreground">{feedback.comment}</p>
                     <p className="mt-2 text-xs text-muted-foreground">
@@ -1322,7 +1350,7 @@ export default function AdminDashboard() {
 
         <Card className={cardCls}>
           <CardHeader>
-            <CardTitle>Recent Orders</CardTitle>
+            <CardTitle>Recent Orders<Scope>{scope}</Scope></CardTitle>
           </CardHeader>
           <CardContent className="overflow-x-auto">
             {analytics.recentOrders.length ? (
@@ -1340,14 +1368,14 @@ export default function AdminDashboard() {
                   {analytics.recentOrders.map((order) => (
                     <tr key={order._id} className="border-b border-gray-100">
                       <td className="py-3 pr-4 font-mono text-xs">{order.orderNumber}</td>
-                      <td className="py-3 pr-4">{order.user?.name ?? "Unknown"}</td>
+                      <td className="py-3 pr-4">{order.customerName}</td>
                       <td className="py-3 pr-4 font-semibold">{currencyFormatter.format(order.totalAmount)}</td>
                       <td className="py-3 pr-4">
                         <Badge variant={order.paymentStatus === "completed" ? "outline" : order.paymentStatus === "pending" ? "secondary" : "destructive"}>
                           {order.paymentStatus}
                         </Badge>
                       </td>
-                      <td className="py-3 pr-4 text-xs text-muted-foreground">{format(new Date(order.createdAt), "dd MMM yyyy")}</td>
+                      <td className="py-3 pr-4 text-xs text-muted-foreground">{formatIndiaDay(order.createdAt)}</td>
                     </tr>
                   ))}
                 </tbody>

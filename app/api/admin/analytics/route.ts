@@ -10,67 +10,33 @@ import "@/lib/models/category"
 import { authOptions } from "@/app/api/auth/[...nextauth]/route"
 import { getServerSession } from "next-auth"
 import { type NextRequest, NextResponse } from "next/server"
+import { chartPoints, parsePeriod } from "@/lib/dashboard-period"
+import { toIndiaClock } from "@/lib/india-time"
+import { leftOutOfSales, SALES_FILTER, summarizeSales } from "@/lib/sales"
 
-const rangePresets: Record<string, number> = {
-  "7d": 7,
-  "30d": 30,
-  "3m": 90,
-  "6m": 180,
-  "1y": 365,
-}
+// Everything about orders covers the chosen period, by the day the order was
+// placed in India (lib/dashboard-period.ts). "Sales" are the orders that
+// lib/sales.ts counts. Stock, products, users and reviews are all time, and
+// the dashboard labels them so.
 
-function normalizeDate(date: Date, endOfDay: boolean) {
-  if (endOfDay) {
-    date.setHours(23, 59, 59, 999)
-  } else {
-    date.setHours(0, 0, 0, 0)
-  }
-  return date
-}
+const ORDER_FIELDS =
+  "orderNumber createdAt user guestEmail guestName shippingAddress.name shippingAddress.state shippingAddress.city " +
+  "items.product items.quantity items.price totalAmount paymentMethod paymentStatus orderStatus shippingStatus " +
+  "shiprocketPaymentType codCharge codTracking.status cancellation.status cancellation.type"
 
-function parseDateRange(range: string | null, startParam: string | null, endParam: string | null) {
-  const now = new Date()
-  const endDate = normalizeDate(endParam ? new Date(endParam) : new Date(now), true)
-  let startDate: Date
-
-  if (range === "custom" && startParam) {
-    startDate = normalizeDate(new Date(startParam), false)
-  } else {
-    const presetDays = rangePresets[range ?? ""] ?? rangePresets["3m"]
-    startDate = normalizeDate(new Date(endDate), false)
-    startDate.setDate(startDate.getDate() - presetDays + 1)
-  }
-
-  if (startDate > endDate) {
-    const temp = new Date(startDate)
-    startDate = normalizeDate(new Date(endDate), false)
-    endDate.setTime(temp.getTime())
-  }
-
-  const duration = endDate.getTime() - startDate.getTime()
-  const previousEnd = new Date(startDate.getTime() - 1)
-  const previousStart = new Date(previousEnd.getTime() - duration)
-  normalizeDate(previousStart, false)
-  normalizeDate(previousEnd, true)
-
-  return { startDate, endDate, previousStart, previousEnd }
-}
-
-function monthKey(date: Date) {
-  const year = date.getFullYear()
-  const month = String(date.getMonth() + 1).padStart(2, "0")
-  return `${year}-${month}-01`
-}
-
-// Groups orders per customer. Guest orders (e.g. Shiprocket checkout) have no
+// One key per customer. Guest orders (e.g. Shiprocket checkout) have no
 // `user`, so they're keyed by their normalized email instead — otherwise every
-// guest collapses into one `_id: null` group.
+// guest collapses into one group. customerKey is the same rule for a loaded order.
 const CUSTOMER_KEY = {
   $ifNull: [
-    "$user",
+    { $toString: "$user" },
     { $concat: ["guest:", { $toLower: { $trim: { input: { $ifNull: ["$guestEmail", "unknown"] } } } }] },
   ],
 }
+const customerKey = (order: any): string =>
+  order.user ? String(order.user) : `guest:${(order.guestEmail ?? "unknown").trim().toLowerCase()}`
+
+const growthPercent = (now: number, before: number) => (before ? ((now - before) / before) * 100 : null)
 
 export async function GET(request: NextRequest) {
   try {
@@ -89,789 +55,347 @@ export async function GET(request: NextRequest) {
     }
 
     const { searchParams } = new URL(request.url)
-    const { startDate, endDate, previousStart, previousEnd } = parseDateRange(
-      searchParams.get("range"),
-      searchParams.get("start"),
-      searchParams.get("end"),
-    )
-
-    const overviewTotalOrders = await Order.countDocuments()
-    const overviewRevenueAgg = await Order.aggregate([
-      { $match: { paymentStatus: "completed" } },
-      { $group: { _id: null, total: { $sum: "$totalAmount" } } },
-    ])
-    const overviewTotalProducts = await Product.countDocuments({ isActive: true })
-    // Registered customers only: review-import placeholders (lib/imported-users.ts)
-    // and Fastrr checkout customers (lib/fastrr-customers.ts) are left out.
-    const overviewTotalUsers = await User.countDocuments({ role: "user", ...realUserFilter(), source: { $ne: "fastrr" } })
-
-    const companyDocs = await Company.find({ isActive: true }).select("name slug logo").lean()
-    const companyMap = new Map<string, { name: string; slug: string; logo?: string }>()
-    for (const company of companyDocs) {
-      companyMap.set(company._id.toString(), {
-        name: company.name,
-        slug: company.slug,
-        logo: company.logo,
-      })
+    const period = parsePeriod(searchParams.get("range"), searchParams.get("start"), searchParams.get("end"))
+    if (!period) {
+      return NextResponse.json({ error: "Unknown period" }, { status: 400 })
     }
+    const { start, end, previousStart } = period
 
-    const ordersCurrent = await Order.find({
-      paymentStatus: "completed",
-      createdAt: { $gte: startDate, $lte: endDate },
-    })
-      .populate({
-        path: "items.product",
-        select: "name image company category price slug",
-        populate: [
-          { path: "company", select: "name slug logo" },
-          { path: "category", select: "name slug" },
-        ],
-      })
-      .populate({ path: "user", select: "name email" })
-      .sort({ createdAt: -1 })
-      .lean()
+    const [bothPeriods, firstOrders, products, companyDocs, totalUsers, satisfactionAgg, productRatings, topReviews] =
+      await Promise.all([
+        Order.find({ createdAt: { $gte: previousStart, $lt: end } }).select(ORDER_FIELDS).sort({ createdAt: -1 }).lean<any[]>(),
+        // When each customer first bought, to tell new from returning
+        Order.aggregate([
+          { $match: { $and: [SALES_FILTER, { createdAt: { $lt: end } }] } },
+          { $group: { _id: CUSTOMER_KEY, first: { $min: "$createdAt" } } },
+        ]),
+        Product.find()
+          .select("name stock price company category image slug isActive")
+          .populate("company", "name slug logo")
+          .populate("category", "name")
+          .lean<any[]>(),
+        Company.find({ isActive: true }).select("name slug logo").lean<any[]>(),
+        // Registered customers only: review-import placeholders (lib/imported-users.ts)
+        // and Fastrr checkout customers (lib/fastrr-customers.ts) are left out.
+        User.countDocuments({ role: "user", ...realUserFilter(), source: { $ne: "fastrr" } }),
+        Review.aggregate([{ $group: { _id: "$company", averageRating: { $avg: "$rating" }, totalReviews: { $sum: 1 } } }]),
+        Review.aggregate([{ $group: { _id: "$product", averageRating: { $avg: "$rating" }, reviewCount: { $sum: 1 } } }]),
+        Review.find().sort({ createdAt: -1 }).limit(5).populate("product", "name").populate("company", "name slug logo").lean<any[]>(),
+      ])
 
-    const ordersPrevious = await Order.find({
-      paymentStatus: "completed",
-      createdAt: { $gte: previousStart, $lte: previousEnd },
-    })
-      .populate({
-        path: "items.product",
-        select: "company",
-        populate: [{ path: "company", select: "slug" }],
-      })
-      .lean()
+    const orders = bothPeriods.filter((order) => order.createdAt >= start)
+    const previousOrders = bothPeriods.filter((order) => order.createdAt < start)
+    const sales = orders.filter((order) => !leftOutOfSales(order))
+    const previousSales = previousOrders.filter((order) => !leftOutOfSales(order))
+    const totals = summarizeSales(orders)
+    const previousTotals = summarizeSales(previousOrders)
+    const productById = new Map<string, any>(products.map((product) => [String(product._id), product]))
 
-    const ordersAllStatuses = await Order.find({
-      createdAt: { $gte: startDate, $lte: endDate },
-    })
-      .select("paymentMethod paymentStatus totalAmount createdAt user")
-      .lean()
+    // ── Orders and sales over time ────────────────────────
+    const chart = chartPoints(period)
+    const trend = new Map(chart.points.map((point) => [point.key, { ...point, revenue: 0, orders: 0 }]))
+    const hourly = Array.from({ length: 24 }, (_, hour) => ({ hour, orders: 0, revenue: 0 }))
+    const weekday = Array.from({ length: 7 }, (_, day) => ({ weekday: day, orders: 0, revenue: 0 }))
+    const customers = new Map<string, { orders: number; revenue: number; name?: string; email?: string }>()
+    const states = new Map<
+      string,
+      { state: string; orders: number; revenue: number; cities: Map<string, { city: string; orders: number; revenue: number }> }
+    >()
 
-    const recentOrders = await Order.find()
-      .sort({ createdAt: -1 })
-      .limit(10)
-      .populate("user", "name email")
-      .populate("items.product", "name price")
-      .lean()
+    for (const order of sales) {
+      const amount = order.totalAmount ?? 0
+      const clock = toIndiaClock(order.createdAt)
+      for (const slot of [trend.get(chart.keyOf(order.createdAt)), hourly[clock.getUTCHours()], weekday[clock.getUTCDay()]]) {
+        if (!slot) continue
+        slot.orders += 1
+        slot.revenue += amount
+      }
 
-    const orderStatusBreakdown = await Order.aggregate([
-      { $group: { _id: "$orderStatus", count: { $sum: 1 } } },
-    ])
+      const key = customerKey(order)
+      const customer = customers.get(key) ?? {
+        orders: 0,
+        revenue: 0,
+        name: order.guestName || order.shippingAddress?.name,
+        email: order.guestEmail,
+      }
+      customer.orders += 1
+      customer.revenue += amount
+      customers.set(key, customer)
 
-    const paymentStatusBreakdown = await Order.aggregate([
-      { $group: { _id: "$paymentStatus", count: { $sum: 1 } } },
-    ])
-
-    const revenueByMonthRaw = await Order.find({
-      paymentStatus: "completed",
-      createdAt: { $gte: new Date(endDate.getFullYear(), endDate.getMonth() - 5, 1) },
-    })
-      .select("totalAmount createdAt")
-      .lean()
-
-    const revenueByMonthMap = new Map<string, { revenue: number; orders: number }>()
-    for (const order of revenueByMonthRaw) {
-      const key = monthKey(new Date(order.createdAt))
-      const existing = revenueByMonthMap.get(key)
-      if (existing) {
-        existing.revenue += order.totalAmount
-        existing.orders += 1
-      } else {
-        revenueByMonthMap.set(key, { revenue: order.totalAmount, orders: 1 })
+      const stateName = order.shippingAddress?.state?.trim()
+      if (stateName) {
+        const state = states.get(stateName.toLowerCase()) ?? { state: stateName, orders: 0, revenue: 0, cities: new Map() }
+        state.orders += 1
+        state.revenue += amount
+        states.set(stateName.toLowerCase(), state)
+        const cityName = order.shippingAddress?.city?.trim()
+        if (cityName) {
+          const city = state.cities.get(cityName.toLowerCase()) ?? { city: cityName, orders: 0, revenue: 0 }
+          city.orders += 1
+          city.revenue += amount
+          state.cities.set(cityName.toLowerCase(), city)
+        }
       }
     }
 
-    const productStats = new Map<
-      string,
-      {
-        name: string
-        slug?: string
-        image?: string
-        companyId: string
-        companyName: string
-        companySlug: string
-        companyLogo?: string
-        unitsSold: number
-        revenue: number
-      }
-    >()
-    const companyStats = new Map<
-      string,
-      {
-        name: string
-        slug: string
-        logo?: string
-        revenue: number
-        orderIds: Set<string>
-        monthlyRevenue: Map<string, number>
-        orders: number
-        unitsSold: number
-      }
-    >()
-    const categoryStats = new Map<
-      string,
-      {
-        categoryName: string
-        companyId: string
-        companyName: string
-        revenue: number
-        orders: number
-        units: number
-      }
-    >()
-    const companyRevenueShare = new Map<string, number>()
-    const hourlyOrders = Array.from({ length: 24 }, () => ({ orders: 0, revenue: 0 }))
-    const weekdayOrders = Array.from({ length: 7 }, () => ({ orders: 0, revenue: 0 }))
-    const customerRangeStats = new Map<
-      string,
-      {
-        orders: number
-        revenue: number
-      }
-    >()
-    const geographyMap = new Map<
-      string,
-      {
-        state: string
-        orders: number
-        revenue: number
-        cities: Map<string, { city: string; orders: number; revenue: number }>
-      }
-    >()
-    let totalGeographyOrders = 0
-    let totalGeographyRevenue = 0
+    // ── Products, companies and categories ────────────────
+    // Their revenue is the price of the products (price × quantity). Delivery,
+    // COD charges and discounts belong to the whole order, not to a product.
+    const productLines = (list: any[]) => {
+      const byProduct = new Map<string, { product: any; units: number; revenue: number }>()
+      const byCompany = new Map<string, { company: any; units: number; revenue: number; orders: Set<string>; trend: Map<string, number> }>()
+      const byCategory = new Map<string, { categoryName: string; companyId: string; companyName: string; revenue: number; units: number; orders: Set<string> }>()
+      for (const order of list) {
+        const orderId = String(order._id)
+        for (const item of order.items ?? []) {
+          const quantity = item.quantity ?? 0
+          const product = productById.get(String(item.product))
+          if (!quantity || !product?.company) continue
+          const revenue = (item.price ?? product.price ?? 0) * quantity
+          const companyId = String(product.company._id)
 
-    for (const order of ordersCurrent) {
-      const orderId = order._id.toString()
-      const orderDate = new Date(order.createdAt)
-      const hour = orderDate.getHours()
-      const weekday = orderDate.getDay()
-      hourlyOrders[hour].orders += 1
-      hourlyOrders[hour].revenue += order.totalAmount
-      weekdayOrders[weekday].orders += 1
-      weekdayOrders[weekday].revenue += order.totalAmount
+          const line = byProduct.get(String(product._id)) ?? { product, units: 0, revenue: 0 }
+          line.units += quantity
+          line.revenue += revenue
+          byProduct.set(String(product._id), line)
 
-      const userId = order.user?._id ? order.user._id.toString() : String(order.user)
-      const customerStat = customerRangeStats.get(userId)
-      if (customerStat) {
-        customerStat.orders += 1
-        customerStat.revenue += order.totalAmount
-      } else {
-        customerRangeStats.set(userId, { orders: 1, revenue: order.totalAmount })
-      }
+          const company = byCompany.get(companyId) ?? { company: product.company, units: 0, revenue: 0, orders: new Set(), trend: new Map() }
+          company.units += quantity
+          company.revenue += revenue
+          company.orders.add(orderId)
+          const point = chart.keyOf(order.createdAt)
+          company.trend.set(point, (company.trend.get(point) ?? 0) + revenue)
+          byCompany.set(companyId, company)
 
-      const state = order.shippingAddress?.state?.trim()
-      const city = order.shippingAddress?.city?.trim()
-      if (state) {
-        const stateKey = state.toLowerCase()
-        const geoState = geographyMap.get(stateKey)
-        if (geoState) {
-          geoState.orders += 1
-          geoState.revenue += order.totalAmount
-          totalGeographyOrders += 1
-          totalGeographyRevenue += order.totalAmount
-          if (city) {
-            const cityKey = city.toLowerCase()
-            const cityStats = geoState.cities.get(cityKey)
-            if (cityStats) {
-              cityStats.orders += 1
-              cityStats.revenue += order.totalAmount
-            } else {
-              geoState.cities.set(cityKey, { city, orders: 1, revenue: order.totalAmount })
-            }
-          }
-        } else {
-          const cities = new Map<string, { city: string; orders: number; revenue: number }>()
-          if (city) {
-            cities.set(city.toLowerCase(), { city, orders: 1, revenue: order.totalAmount })
-          }
-          geographyMap.set(stateKey, {
-            state,
-            orders: 1,
-            revenue: order.totalAmount,
-            cities,
-          })
-          totalGeographyOrders += 1
-          totalGeographyRevenue += order.totalAmount
-        }
-      }
-
-      for (const item of order.items || []) {
-        const quantity = item.quantity ?? 0
-        if (!quantity) continue
-        const product: any = item.product
-        if (!product || !product.company) continue
-        const companyId = product.company._id ? product.company._id.toString() : product.company.toString()
-        const companyInfo = companyStats.get(companyId)
-        const revenue = (item.price ?? product.price ?? 0) * quantity
-        const month = monthKey(orderDate)
-
-        if (companyInfo) {
-          companyInfo.revenue += revenue
-          companyInfo.unitsSold += quantity
-          companyInfo.orderIds.add(orderId)
-          const monthValue = companyInfo.monthlyRevenue.get(month) ?? 0
-          companyInfo.monthlyRevenue.set(month, monthValue + revenue)
-        } else {
-          companyStats.set(companyId, {
-            name: product.company.name,
-            slug: product.company.slug,
-            logo: product.company.logo,
-            revenue,
-            orderIds: new Set([orderId]),
-            monthlyRevenue: new Map([[month, revenue]]),
-            orders: 0,
-            unitsSold: quantity,
-          })
-        }
-
-        const companyShareValue = companyRevenueShare.get(companyId) ?? 0
-        companyRevenueShare.set(companyId, companyShareValue + revenue)
-
-        const productId = product._id.toString()
-        const productInfo = productStats.get(productId)
-        if (productInfo) {
-          productInfo.unitsSold += quantity
-          productInfo.revenue += revenue
-        } else {
-          productStats.set(productId, {
-            name: product.name,
-            slug: product.slug,
-            image: product.image,
-            companyId,
-            companyName: product.company.name,
-            companySlug: product.company.slug,
-            companyLogo: product.company.logo,
-            unitsSold: quantity,
-            revenue,
-          })
-        }
-
-        if (product.category) {
-          const categoryId = product.category._id
-            ? product.category._id.toString()
-            : product.category.toString()
-          const categoryInfo = categoryStats.get(categoryId)
-          if (categoryInfo) {
-            categoryInfo.revenue += revenue
-            categoryInfo.orders += 1
-            categoryInfo.units += quantity
-          } else {
-            categoryStats.set(categoryId, {
+          if (product.category) {
+            const categoryId = String(product.category._id)
+            const category = byCategory.get(categoryId) ?? {
               categoryName: product.category.name ?? "Unknown",
               companyId,
               companyName: product.company.name,
-              revenue,
-              orders: 1,
-              units: quantity,
-            })
+              revenue: 0,
+              units: 0,
+              orders: new Set(),
+            }
+            category.revenue += revenue
+            category.units += quantity
+            category.orders.add(orderId)
+            byCategory.set(categoryId, category)
           }
         }
       }
+      return { byProduct, byCompany, byCategory }
     }
+    const current = productLines(sales)
+    const previous = productLines(previousSales)
 
-    for (const [companyId, stats] of companyStats) {
-      stats.orders = stats.orderIds.size
-    }
-
-    const previousProductRevenue = new Map<string, number>()
-    const previousCompanyRevenue = new Map<string, number>()
-    const previousCompanyOrders = new Map<string, number>()
-
-    for (const order of ordersPrevious) {
-      const orderId = order._id.toString()
-      const handledCompanyOrders = new Set<string>()
-      for (const item of order.items || []) {
-        const quantity = item.quantity ?? 0
-        if (!quantity) continue
-        const product: any = item.product
-        if (!product || !product.company) continue
-        const companyId = product.company._id ? product.company._id.toString() : product.company.toString()
-        const revenue = (item.price ?? 0) * quantity
-        previousProductRevenue.set(
-          product._id.toString(),
-          (previousProductRevenue.get(product._id.toString()) ?? 0) + revenue,
-        )
-        previousCompanyRevenue.set(companyId, (previousCompanyRevenue.get(companyId) ?? 0) + revenue)
-        if (!handledCompanyOrders.has(companyId)) {
-          previousCompanyOrders.set(companyId, (previousCompanyOrders.get(companyId) ?? 0) + 1)
-          handledCompanyOrders.add(companyId)
-        }
-      }
-    }
-
-    const productIds = Array.from(productStats.keys())
-    const productObjectIds = productIds
-      .map((id) => {
-        try {
-          return new mongoose.Types.ObjectId(id)
-        } catch (error) {
-          return null
-        }
-      })
-      .filter(Boolean) as mongoose.Types.ObjectId[]
-
-    const reviewAggregates = productObjectIds.length
-      ? await Review.aggregate([
-          { $match: { product: { $in: productObjectIds } } },
-          {
-            $group: {
-              _id: "$product",
-              averageRating: { $avg: "$rating" },
-              reviewCount: { $sum: 1 },
-            },
-          },
-        ])
-      : []
-
-    const reviewMap = new Map<string, { averageRating: number; reviewCount: number }>()
-    for (const review of reviewAggregates) {
-      reviewMap.set(review._id.toString(), {
-        averageRating: Number(review.averageRating?.toFixed(1) ?? 0),
-        reviewCount: review.reviewCount,
-      })
-    }
-
-    const topProducts = Array.from(productStats.entries())
-      .map(([id, stats]) => {
-        const previousRevenue = previousProductRevenue.get(id) ?? 0
-        const growth = previousRevenue ? ((stats.revenue - previousRevenue) / previousRevenue) * 100 : null
-        const reviewData = reviewMap.get(id)
+    const ratings = new Map(productRatings.map((rating) => [String(rating._id), rating]))
+    const topProducts = [...current.byProduct.entries()]
+      .map(([id, { product, units, revenue }]) => {
+        const rating = ratings.get(id)
         return {
           id,
-          name: stats.name,
-          slug: stats.slug,
-          image: stats.image,
-          company: {
-            id: stats.companyId,
-            name: stats.companyName,
-            slug: stats.companySlug,
-            logo: stats.companyLogo,
-          },
-          unitsSold: stats.unitsSold,
-          revenue: stats.revenue,
-          growth,
-          averageRating: reviewData?.averageRating ?? null,
-          reviewCount: reviewData?.reviewCount ?? 0,
+          name: product.name,
+          slug: product.slug,
+          image: product.image,
+          company: { id: String(product.company._id), name: product.company.name, slug: product.company.slug, logo: product.company.logo },
+          unitsSold: units,
+          revenue,
+          growth: growthPercent(revenue, previous.byProduct.get(id)?.revenue ?? 0),
+          averageRating: rating ? Number((rating.averageRating ?? 0).toFixed(1)) : null,
+          reviewCount: rating?.reviewCount ?? 0,
         }
       })
-      .sort((a, b) => {
-        if (b.unitsSold === a.unitsSold) return b.revenue - a.revenue
-        return b.unitsSold - a.unitsSold
-      })
+      .sort((a, b) => b.unitsSold - a.unitsSold || b.revenue - a.revenue)
 
-    const companySeries = Array.from(companyStats.entries()).map(([companyId, stats]) => {
-      const previousRevenue = previousCompanyRevenue.get(companyId) ?? 0
-      const previousOrders = previousCompanyOrders.get(companyId) ?? 0
-      const growth = previousRevenue ? ((stats.revenue - previousRevenue) / previousRevenue) * 100 : null
-      const averageOrderValue = stats.orders ? stats.revenue / stats.orders : 0
-      return {
+    const companies = [...current.byCompany.entries()]
+      .map(([companyId, stats]) => ({
         companyId,
-        name: stats.name,
-        slug: stats.slug,
-        logo: stats.logo,
+        name: stats.company.name,
+        slug: stats.company.slug,
+        logo: stats.company.logo,
         revenue: stats.revenue,
-        orders: stats.orders,
-        averageOrderValue,
-        growth,
-        monthlyRevenue: Array.from(stats.monthlyRevenue.entries()).map(([date, revenue]) => ({ date, revenue })),
-      }
-    })
-
-    const totalRevenueCurrent = companySeries.reduce((sum, item) => sum + item.revenue, 0)
-    const totalOrdersCurrent = companySeries.reduce((sum, item) => sum + item.orders, 0)
-
-    const companyMarketShare = companySeries.map((item) => ({
-      companyId: item.companyId,
-      name: item.name,
-      slug: item.slug,
-      logo: item.logo,
-      revenue: item.revenue,
-      share: totalRevenueCurrent ? (item.revenue / totalRevenueCurrent) * 100 : 0,
-    }))
-
-    const companyRankings = companySeries
-      .slice()
-      .sort((a, b) => b.revenue - a.revenue)
-      .map((item, index) => ({
-        rank: index + 1,
-        companyId: item.companyId,
-        name: item.name,
-        slug: item.slug,
-        logo: item.logo,
-        revenue: item.revenue,
-        orders: item.orders,
-        averageOrderValue: item.averageOrderValue,
-        growth: item.growth,
+        orders: stats.orders.size,
+        averageOrderValue: stats.revenue / stats.orders.size,
+        growth: growthPercent(stats.revenue, previous.byCompany.get(companyId)?.revenue ?? 0),
+        trend: chart.points.map((point) => ({ ...point, revenue: stats.trend.get(point.key) ?? 0 })),
       }))
+      .sort((a, b) => b.revenue - a.revenue)
+    const productRevenue = companies.reduce((sum, company) => sum + company.revenue, 0)
 
-    const categoryPerformance = Array.from(categoryStats.values())
+    const categoryPerformance = [...current.byCategory.values()]
+      .map((category) => ({ ...category, orders: category.orders.size }))
       .sort((a, b) => b.revenue - a.revenue)
       .slice(0, 10)
 
-    const customerAggregates = await Order.aggregate([
-      { $match: { createdAt: { $lte: endDate } } },
-      {
-        $group: {
-          _id: CUSTOMER_KEY,
-          firstOrder: { $min: "$createdAt" },
-          totalRevenue: { $sum: "$totalAmount" },
-          totalOrders: { $sum: 1 },
-        },
-      },
-    ])
+    // ── Customers ─────────────────────────────────────────
+    const newCustomers = firstOrders.filter((customer) => customer.first >= start).length
+    const averageSpend = customers.size ? totals.sales.amount / customers.size : 0
+    const topCustomerRows = [...customers.entries()].sort((a, b) => b[1].revenue - a[1].revenue).slice(0, 10)
 
-    const customerSatisfaction = await Review.aggregate([
-      {
-        $group: {
-          _id: "$company",
-          averageRating: { $avg: "$rating" },
-          totalReviews: { $sum: 1 },
-        },
-      },
-    ])
+    const inPeriod = orders.slice(0, 10)
+    const userIds = [...topCustomerRows.map(([key]) => key), ...inPeriod.map((order) => String(order.user ?? ""))].filter((id) =>
+      mongoose.isObjectIdOrHexString(id),
+    )
+    const userDocs = await User.find({ _id: { $in: userIds } }).select("name email").lean<any[]>()
+    const userById = new Map(userDocs.map((doc) => [String(doc._id), doc]))
 
-    const satisfactionByCompany = customerSatisfaction.map((item) => {
-      const companyId = item._id?.toString() ?? ""
-      const companyInfo = companyMap.get(companyId)
+    const averageOrderValue = totals.sales.orders ? totals.sales.amount / totals.sales.orders : 0
+    const previousAverageOrderValue = previousTotals.sales.orders ? previousTotals.sales.amount / previousTotals.sales.orders : 0
+    const averageOrderValueChange = growthPercent(averageOrderValue, previousAverageOrderValue)
+
+    // ── Payment methods and order status ──────────────────
+    const methods = new Map<string, { method: string; orders: number; salesOrders: number; revenue: number }>()
+    const statuses = new Map<string, number>()
+    for (const order of orders) {
+      const method = order.paymentMethod || "other"
+      const stats = methods.get(method) ?? { method, orders: 0, salesOrders: 0, revenue: 0 }
+      stats.orders += 1
+      if (!leftOutOfSales(order)) {
+        stats.salesOrders += 1
+        stats.revenue += order.totalAmount ?? 0
+      }
+      methods.set(method, stats)
+      const status = order.orderStatus || "pending"
+      statuses.set(status, (statuses.get(status) ?? 0) + 1)
+    }
+
+    const geographyStates = [...states.values()]
+      .map((state) => ({ ...state, cities: [...state.cities.values()].sort((a, b) => b.revenue - a.revenue) }))
+      .sort((a, b) => b.revenue - a.revenue)
+
+    // ── All time: stock and reviews ───────────────────────
+    const companyMap = new Map<string, any>(companyDocs.map((company) => [String(company._id), company]))
+    const satisfactionByCompany = satisfactionAgg.map((item) => {
+      const company = companyMap.get(String(item._id))
       return {
-        companyId,
-        name: companyInfo?.name ?? "Unknown",
-        slug: companyInfo?.slug ?? "",
-        logo: companyInfo?.logo,
+        companyId: item._id?.toString() ?? "",
+        name: company?.name ?? "Unknown",
+        slug: company?.slug ?? "",
+        logo: company?.logo,
         averageRating: Number(item.averageRating?.toFixed(1) ?? 0),
         totalReviews: item.totalReviews,
       }
     })
-
     const satisfactionLookup = new Map(satisfactionByCompany.map((item) => [item.companyId, item]))
+    const totalReviews = satisfactionByCompany.reduce((sum, item) => sum + item.totalReviews, 0)
+    const weightedRating = satisfactionByCompany.reduce((sum, item) => sum + item.averageRating * item.totalReviews, 0)
 
-    const overallSatisfaction = satisfactionByCompany.reduce(
-      (acc, item) => {
-        acc.totalReviews += item.totalReviews
-        acc.weightedRating += item.averageRating * item.totalReviews
-        return acc
-      },
-      { totalReviews: 0, weightedRating: 0 },
-    )
-
-    const overallRating = overallSatisfaction.totalReviews
-      ? Number((overallSatisfaction.weightedRating / overallSatisfaction.totalReviews).toFixed(1))
-      : 0
-
-    const topReviews = await Review.find()
-      .sort({ createdAt: -1 })
-      .limit(5)
-      .populate("product", "name")
-      .populate("company", "name slug logo")
-      .lean()
-
-    const paymentMethodStats = new Map<
-      string,
-      {
-        method: string
-        totalOrders: number
-        completedOrders: number
-        revenue: number
-        totalAmount: number
-      }
-    >()
-
-    for (const order of ordersAllStatuses) {
-      const method = order.paymentMethod || "other"
-      const stats = paymentMethodStats.get(method)
-      if (stats) {
-        stats.totalOrders += 1
-        stats.totalAmount += order.totalAmount
-        if (order.paymentStatus === "completed") {
-          stats.completedOrders += 1
-          stats.revenue += order.totalAmount
-        }
-      } else {
-        paymentMethodStats.set(method, {
-          method,
-          totalOrders: 1,
-          completedOrders: order.paymentStatus === "completed" ? 1 : 0,
-          revenue: order.paymentStatus === "completed" ? order.totalAmount : 0,
-          totalAmount: order.totalAmount,
-        })
-      }
+    const summary = {
+      inStock: 0, inStockValue: 0, lowStock: 0, lowStockValue: 0,
+      outOfStock: 0, outOfStockValue: 0, overStock: 0, overStockValue: 0,
     }
-
-    const geographyStates = Array.from(geographyMap.values()).map((state) => ({
-      state: state.state,
-      orders: state.orders,
-      revenue: state.revenue,
-      cities: Array.from(state.cities.values()).sort((a, b) => b.revenue - a.revenue),
-    }))
-    geographyStates.sort((a, b) => b.revenue - a.revenue)
-
-    const topCities = geographyStates
-      .flatMap((state) => state.cities.map((city) => ({ ...city, state: state.state })))
-      .sort((a, b) => b.revenue - a.revenue)
-      .slice(0, 10)
-
-    const previousAverageOrderValue = (() => {
-      const prevRevenue = Array.from(previousCompanyRevenue.values()).reduce((sum, value) => sum + value, 0)
-      const prevOrders = Array.from(previousCompanyOrders.values()).reduce((sum, value) => sum + value, 0)
-      return prevOrders ? prevRevenue / prevOrders : 0
-    })()
-
-    let newCustomers = 0
-    let returningCustomers = 0
-    let highValueCustomers = 0
-    let totalClv = 0
-
-    for (const customer of customerAggregates) {
-      const firstOrderDate = new Date(customer.firstOrder)
-      if (firstOrderDate >= startDate && firstOrderDate <= endDate) {
-        newCustomers += 1
-      } else if (customer.totalOrders > 0) {
-        returningCustomers += 1
-      }
-      totalClv += customer.totalRevenue
-    }
-
-    const highValueThreshold = customerAggregates.length
-      ? totalClv / customerAggregates.length
-      : 0
-
-    const topCustomers = await Order.aggregate([
-      { $match: { paymentStatus: "completed" } },
-      {
-        $group: {
-          _id: CUSTOMER_KEY,
-          guestName: { $first: { $ifNull: ["$guestName", "$shippingAddress.name"] } },
-          guestEmail: { $first: "$guestEmail" },
-          totalRevenue: { $sum: "$totalAmount" },
-          totalOrders: { $sum: 1 },
-        },
-      },
-      { $sort: { totalRevenue: -1 } },
-      { $limit: 10 },
-    ])
-
-    for (const customer of customerAggregates) {
-      if (customer.totalRevenue >= highValueThreshold) {
-        highValueCustomers += 1
-      }
-    }
-
-    const inventoryProducts = await Product.find()
-      .select("name stock price company image slug isActive")
-      .populate("company", "name slug logo")
-      .lean()
-
-    let inStock = 0
-    let lowStock = 0
-    let outOfStock = 0
-    let overStock = 0
-    let inStockValue = 0
-    let lowStockValue = 0
-    let outOfStockValue = 0
-    let overStockValue = 0
-    const lowStockProducts: any[] = []
-    const companyProductMetrics = new Map<
-      string,
-      {
-        companyId: string
-        name: string
-        slug: string
-        logo?: string
-        totalProducts: number
-        activeProducts: number
-        inactiveProducts: number
-        outOfStock: number
-        lowStock: number
-        overStock: number
-        totalInventoryValue: number
-      }
-    >()
-
-    for (const product of inventoryProducts) {
+    const needAttention: any[] = []
+    const companyProducts = new Map<string, any>()
+    for (const product of products) {
       const stock = product.stock ?? 0
-      const price = product.price ?? 0
-      const totalValue = stock * price
+      const value = stock * (product.price ?? 0)
+      const level = stock <= 0 ? "outOfStock" : stock < 10 ? "lowStock" : "inStock"
+      summary[level] += 1
+      summary[`${level}Value`] += value
+      if (level !== "inStock") needAttention.push(product)
+      if (stock > 50) {
+        summary.overStock += 1
+        summary.overStockValue += value
+      }
+
       const companyId = product.company?._id?.toString()
-      if (companyId) {
-        const existing = companyProductMetrics.get(companyId)
-        const baseMetrics =
-          existing ??
-          {
-            companyId,
-            name: product.company?.name ?? "Unknown",
-            slug: product.company?.slug ?? "",
-            logo: product.company?.logo,
-            totalProducts: 0,
-            activeProducts: 0,
-            inactiveProducts: 0,
-            outOfStock: 0,
-            lowStock: 0,
-            overStock: 0,
-            totalInventoryValue: 0,
-          }
-        baseMetrics.totalProducts += 1
-        if (product.isActive) {
-          baseMetrics.activeProducts += 1
-        } else {
-          baseMetrics.inactiveProducts += 1
-        }
-        if (stock <= 0) {
-          baseMetrics.outOfStock += 1
-        } else if (stock < 10) {
-          baseMetrics.lowStock += 1
-        } else if (stock > 50) {
-          baseMetrics.overStock += 1
-        }
-        baseMetrics.totalInventoryValue += totalValue
-        companyProductMetrics.set(companyId, baseMetrics)
+      if (!companyId) continue
+      const metrics = companyProducts.get(companyId) ?? {
+        companyId,
+        name: product.company.name ?? "Unknown",
+        slug: product.company.slug ?? "",
+        logo: product.company.logo,
+        totalProducts: 0, activeProducts: 0, inactiveProducts: 0,
+        outOfStock: 0, lowStock: 0, overStock: 0, totalInventoryValue: 0,
+        averageRating: satisfactionLookup.get(companyId)?.averageRating ?? 0,
+        totalReviews: satisfactionLookup.get(companyId)?.totalReviews ?? 0,
       }
-
-      if (stock <= 0) {
-        outOfStock += 1
-        outOfStockValue += totalValue
-        lowStockProducts.push(product)
-      } else if (stock < 10) {
-        lowStock += 1
-        lowStockValue += totalValue
-        lowStockProducts.push(product)
-      } else {
-        inStock += 1
-        inStockValue += totalValue
-        if (stock > 50) {
-          overStock += 1
-          overStockValue += totalValue
-        }
-      }
+      metrics.totalProducts += 1
+      metrics[product.isActive ? "activeProducts" : "inactiveProducts"] += 1
+      if (level !== "inStock") metrics[level] += 1
+      if (stock > 50) metrics.overStock += 1
+      metrics.totalInventoryValue += value
+      companyProducts.set(companyId, metrics)
     }
-
-    const companyProductPerformance = Array.from(companyProductMetrics.values()).map((metrics) => {
-      const satisfaction = satisfactionLookup.get(metrics.companyId)
-      return {
-        ...metrics,
-        averageRating: satisfaction?.averageRating ?? 0,
-        totalReviews: satisfaction?.totalReviews ?? 0,
-      }
-    })
-
-    const paymentAnalytics = Array.from(paymentMethodStats.values()).map((stats) => ({
-      method: stats.method,
-      orders: stats.totalOrders,
-      revenue: stats.revenue,
-      averageOrderValue: stats.completedOrders ? stats.revenue / stats.completedOrders : 0,
-      successRate: stats.totalOrders ? (stats.completedOrders / stats.totalOrders) * 100 : 0,
-    }))
-
-    const averageOrderValueCurrent = totalOrdersCurrent ? totalRevenueCurrent / totalOrdersCurrent : 0
-    const averageOrderValueChange = previousAverageOrderValue
-      ? ((averageOrderValueCurrent - previousAverageOrderValue) / previousAverageOrderValue) * 100
-      : null
-
-    const marketShareTotal = companyMarketShare.reduce((sum, item) => sum + item.revenue, 0)
 
     return NextResponse.json({
       overview: {
-        totalOrders: overviewTotalOrders,
-        totalRevenue: overviewRevenueAgg[0]?.total || 0,
-        totalProducts: overviewTotalProducts,
-        totalUsers: overviewTotalUsers,
+        ...totals,
+        previousSales: previousTotals.sales,
+        // All time
+        totalProducts: products.filter((product) => product.isActive).length,
+        totalUsers,
       },
-      filters: {
-        startDate,
-        endDate,
-      },
+      filters: { firstDay: period.firstDay, lastDay: period.lastDay, days: period.days, chartStep: chart.step },
       companyPerformance: {
-        companies: companySeries.map((item) => ({
-          companyId: item.companyId,
-          name: item.name,
-          slug: item.slug,
-          logo: item.logo,
-          revenue: item.revenue,
-          orders: item.orders,
-          averageOrderValue: item.averageOrderValue,
-          growth: item.growth,
-          monthlyRevenue: item.monthlyRevenue,
-        })),
-        totalRevenue: totalRevenueCurrent,
-        totalOrders: totalOrdersCurrent,
-        averageOrderValue: averageOrderValueCurrent,
+        companies,
+        totalRevenue: productRevenue,
+        totalOrders: totals.sales.orders,
+        averageOrderValue,
         averageOrderValueChange,
-        marketShare: companyMarketShare.map((item) => ({
-          companyId: item.companyId,
-          name: item.name,
-          slug: item.slug,
-          logo: item.logo,
-          revenue: item.revenue,
-          share: marketShareTotal ? (item.revenue / marketShareTotal) * 100 : 0,
+        marketShare: companies.map(({ companyId, name, slug, logo, revenue }) => ({
+          companyId, name, slug, logo, revenue,
+          share: productRevenue ? (revenue / productRevenue) * 100 : 0,
         })),
-        rankings: companyRankings,
+        rankings: companies.map(({ trend: _trend, ...company }, index) => ({ rank: index + 1, ...company })),
       },
-      revenueByMonth: Array.from(revenueByMonthMap.entries()).map(([date, value]) => ({
-        date,
-        revenue: value.revenue,
-        orders: value.orders,
-      })),
+      salesTrend: [...trend.values()],
       topProducts,
-      topProductCompanies: companyProductPerformance,
+      topProductCompanies: [...companyProducts.values()],
       categoryPerformance,
-      recentOrders,
-      orderStatusBreakdown,
-      paymentStatusBreakdown,
-      topCustomers: await Promise.all(
-        topCustomers.map(async (customer) => {
-          // Guest orders are keyed "guest:<email>" (see CUSTOMER_KEY) — no User doc to look up.
-          if (typeof customer._id === "string") {
-            return {
-              userId: customer._id,
-              name: customer.guestName || "Guest",
-              email: customer.guestEmail ?? "",
-              totalRevenue: customer.totalRevenue,
-              totalOrders: customer.totalOrders,
-            }
-          }
-          const userDoc = await User.findById(customer._id).select("name email").lean()
-          return {
-            userId: customer._id.toString(),
-            name: userDoc?.name ?? "Unknown",
-            email: userDoc?.email ?? "",
-            totalRevenue: customer.totalRevenue,
-            totalOrders: customer.totalOrders,
-          }
-        }),
-      ),
+      recentOrders: inPeriod.map((order) => ({
+        _id: String(order._id),
+        orderNumber: order.orderNumber,
+        totalAmount: order.totalAmount,
+        paymentStatus: order.paymentStatus,
+        createdAt: order.createdAt,
+        customerName: userById.get(String(order.user))?.name || order.guestName || order.shippingAddress?.name || "Guest",
+      })),
+      orderStatusBreakdown: [...statuses.entries()].map(([_id, count]) => ({ _id, count })),
+      topCustomers: topCustomerRows.map(([key, customer]) => {
+        const guest = key.startsWith("guest:")
+        const doc = userById.get(key)
+        return {
+          userId: key,
+          name: guest ? customer.name || "Guest" : doc?.name ?? "Unknown",
+          email: (guest ? customer.email : doc?.email) ?? "",
+          totalRevenue: customer.revenue,
+          totalOrders: customer.orders,
+        }
+      }),
       customerAnalytics: {
+        customers: customers.size,
         newCustomers,
-        returningCustomers,
-        averageOrderValue: averageOrderValueCurrent,
+        returningCustomers: customers.size - newCustomers,
+        averageOrderValue,
         previousAverageOrderValue,
         averageOrderValueChange,
-        highValueCustomers,
-        averageClv: customerAggregates.length ? totalClv / customerAggregates.length : 0,
+        highValueCustomers: [...customers.values()].filter((customer) => customer.revenue >= averageSpend).length,
+        averageSpend,
       },
-      paymentAnalytics,
-      timeAnalytics: {
-        hourly: hourlyOrders.map((item, index) => ({ hour: index, orders: item.orders, revenue: item.revenue })),
-        weekday: weekdayOrders.map((item, index) => ({ weekday: index, orders: item.orders, revenue: item.revenue })),
-      },
+      paymentAnalytics: [...methods.values()]
+        .map((stats) => ({
+          method: stats.method,
+          orders: stats.orders,
+          revenue: stats.revenue,
+          averageOrderValue: stats.salesOrders ? stats.revenue / stats.salesOrders : 0,
+          salesRate: (stats.salesOrders / stats.orders) * 100,
+        }))
+        .sort((a, b) => b.revenue - a.revenue),
+      timeAnalytics: { hourly, weekday },
       geography: {
-        totalOrders: totalGeographyOrders,
-        totalRevenue: totalGeographyRevenue,
+        totalOrders: geographyStates.reduce((sum, state) => sum + state.orders, 0),
+        totalRevenue: geographyStates.reduce((sum, state) => sum + state.revenue, 0),
         states: geographyStates,
-        topCities,
+        topCities: geographyStates
+          .flatMap((state) => state.cities.map((city) => ({ ...city, state: state.state })))
+          .sort((a, b) => b.revenue - a.revenue)
+          .slice(0, 10),
       },
       inventory: {
-        summary: {
-          inStock,
-          inStockValue,
-          lowStock,
-          lowStockValue,
-          outOfStock,
-          outOfStockValue,
-          overStock,
-          overStockValue,
-        },
-        attention: lowStockProducts
+        summary,
+        attention: needAttention
           .sort((a, b) => (a.stock ?? 0) - (b.stock ?? 0))
           .slice(0, 10)
           .map((product) => ({
@@ -885,15 +409,12 @@ export async function GET(request: NextRequest) {
           })),
       },
       customerSatisfaction: {
-        overallRating,
-        totalReviews: overallSatisfaction.totalReviews,
+        overallRating: totalReviews ? Number((weightedRating / totalReviews).toFixed(1)) : 0,
+        totalReviews,
         byCompany: satisfactionByCompany,
         recentFeedback: topReviews.map((review) => ({
           id: review._id.toString(),
-          product: {
-            id: review.product?._id?.toString() ?? "",
-            name: review.product?.name ?? "",
-          },
+          product: { id: review.product?._id?.toString() ?? "", name: review.product?.name ?? "" },
           company: {
             id: review.company?._id?.toString() ?? "",
             name: review.company?.name ?? "",
@@ -906,11 +427,6 @@ export async function GET(request: NextRequest) {
           createdAt: review.createdAt,
         })),
       },
-      customerRangeStats: Array.from(customerRangeStats.entries()).map(([userId, value]) => ({
-        userId,
-        orders: value.orders,
-        revenue: value.revenue,
-      })),
     })
   } catch (error) {
     console.error("Analytics error:", error)
