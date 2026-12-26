@@ -64,6 +64,7 @@ const emails: Record<string, EmailContent> = {
     totalAmount: 500,
     reason: "Requested by customer",
     refundInitiated: true,
+    paid: "yes",
   }),
   paymentFailed: getPaymentFailedEmail({ customerName: "Asha Sharma", orderId: "ORD-1001", totalAmount: 500, reason: "Declined" }),
   abandonedPayment: getAbandonedPaymentEmail({ customerName: "Asha Sharma", orderId: "ORD-1001", totalAmount: 500 }),

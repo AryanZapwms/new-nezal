@@ -3,10 +3,8 @@ import { isAdmin } from "@/lib/admin-check"
 import { connectDB } from "@/lib/db"
 import { Order } from "@/lib/models/order"
 import { getShiprocketOrderStatus } from "@/lib/shiprocket"
-import { finalizeOrderCancellation } from "@/lib/orderCancellation"
+import { cancelFromShiprocket } from "@/lib/orderCancellation"
 import { applyShipmentStatus, mapShipmentStatus } from "@/lib/shipment-status"
-
-const CANCELLED_STATUSES = ["CANCELLED", "CANCELED"]
 
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   if (!(await isAdmin())) {
@@ -40,26 +38,19 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   }
   console.log(`Shiprocket status for order ${order._id}:`, JSON.stringify(remote.raw))
 
-  if (CANCELLED_STATUSES.includes(remote.status) && order.cancellation?.status !== "completed") {
-  order.cancellation = {
-    status: "requested",
-    type: "cancel",
-    reason: order.cancellation?.reason || null,
-    note: order.cancellation?.note || null,
-    requestedAt: order.cancellation?.requestedAt || new Date(),
-    processedAt: null,
-    adminNote: order.cancellation?.adminNote || null,
+  // The status of the order itself, not of one shipment
+  const status = mapShipmentStatus(remote.status)
+
+  // Same rules as the webhook: only an unpaid COD order is cancelled
+  if (status === "cancelled") {
+    const outcome = await cancelFromShiprocket(order._id)
+    const updated = await Order.findById(order._id)
+    const synced = { cancelled: "cancellation", needs_review: "needs_review", none: "no_change" }[outcome]
+    return NextResponse.json({ success: true, synced, currentStatus: remote.status, order: updated })
   }
-  await finalizeOrderCancellation(order, {
-    reason: "cancelled directly in Shiprocket",
-    skipShiprocketCancel: true,
-  })
-  return NextResponse.json({ success: true, synced: "cancellation", order })
-}
 
   // Delivered or returned: saved here too, in case the webhook never told us
-  const status = mapShipmentStatus(remote.status)
-  if (status && status !== "cancelled") {
+  if (status) {
     const moved = await applyShipmentStatus(order._id, status, "Shiprocket (Sync)")
     if (moved) {
       const updated = await Order.findById(order._id)

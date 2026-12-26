@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import mongoose from "mongoose";
 import { connectDB } from "@/lib/db";
 import { Order } from "@/lib/models/order";
-import { finalizeOrderCancellation } from "@/lib/orderCancellation";
+import { cancelFromShiprocket } from "@/lib/orderCancellation";
 import { applyShipmentStatus, mapShipmentStatus } from "@/lib/shipment-status";
 
 /**
@@ -80,40 +80,17 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ received: true, matched: true, synced: "none" });
   }
 
-  const mappedShippingStatus = mapShipmentStatus(body.current_status) ?? mapShipmentStatus(body.shipment_status);
+  const orderLabel = mapShipmentStatus(body.current_status);
 
-  // A cancellation arriving after the parcel was delivered or came back is late
-  const alreadyOver =
-    resolvedOrder.orderStatus === "delivered" ||
-    ["delivered", "rto_delivered"].includes(resolvedOrder.shippingStatus);
-  if (mappedShippingStatus === "cancelled" && alreadyOver) {
-    return NextResponse.json({ received: true, matched: true, synced: "none" });
+  // Only the order's own status may cancel it. A shipment can be cancelled on
+  // its own, for example to change the courier.
+  if (orderLabel === "cancelled") {
+    const outcome = await cancelFromShiprocket(resolvedOrder._id);
+    console.log(`Order ${resolvedOrder._id} cancelled in Shiprocket: ${outcome}`);
+    return NextResponse.json({ received: true, matched: true, synced: outcome === "cancelled" ? "cancellation" : outcome });
   }
 
-  // ── Cancellation: route through the shared cancel/refund/email flow ──
-  if (mappedShippingStatus === "cancelled" && resolvedOrder.orderStatus !== "cancelled") {
-    const alreadyHandledByUs =
-      resolvedOrder.cancellation &&
-      ["approved", "completed"].includes(resolvedOrder.cancellation.status)
-
-    if (!alreadyHandledByUs) {
-      resolvedOrder.cancellation = {
-        status: "requested",
-        type: "cancel",
-        reason: resolvedOrder.cancellation?.reason || null,
-        note: resolvedOrder.cancellation?.note || null,
-        requestedAt: resolvedOrder.cancellation?.requestedAt || new Date(),
-        processedAt: null,
-        adminNote: resolvedOrder.cancellation?.adminNote || null,
-      }
-      await finalizeOrderCancellation(resolvedOrder, {
-        reason: "cancelled directly in Shiprocket",
-        skipShiprocketCancel: true, // already cancelled there — don't call the cancel API again
-      })
-      console.log(`Order ${resolvedOrder._id} cancellation synced from Shiprocket webhook`)
-    }
-    return NextResponse.json({ received: true, matched: true, synced: "cancellation" })
-  }
+  const mappedShippingStatus = orderLabel ?? mapShipmentStatus(body.shipment_status);
 
   // ── Everything else ──
   if (awb && !resolvedOrder.awbCode) {

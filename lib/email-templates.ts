@@ -489,12 +489,15 @@ export function getOrderCancelledEmail({
   totalAmount,
   reason,
   refundInitiated,
+  paid,
 }: {
   customerName: string
   orderNumber: string
   totalAmount: number
   reason?: string
   refundInitiated: boolean
+  /** paymentTaken() of the order, from lib/cod-status.ts */
+  paid: "yes" | "no" | "unknown"
 }): EmailContent {
   const details: Row[] = [["Order number", orderNumber]]
   if (reason) details.push(["Reason", reason])
@@ -510,7 +513,11 @@ export function getOrderCancelledEmail({
         type: "text",
         text: refundInitiated
           ? `A refund of ${money(totalAmount)} has been initiated to your original payment method. It usually takes 5 to 7 business days to appear, depending on your bank.`
-          : "No payment was collected for this order, so no refund is due.",
+          : paid === "yes"
+            ? `We have your payment of ${money(totalAmount)} for this order. Our team will arrange your refund and contact you if we need any details.`
+            : paid === "unknown"
+              ? "If you have paid for this order, our team will arrange your refund and contact you if we need any details."
+              : "No payment was collected for this order, so no refund is due.",
       },
       { type: "link", label: "View your orders", href: ORDERS_URL },
     ],

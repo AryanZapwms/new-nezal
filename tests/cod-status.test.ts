@@ -378,8 +378,9 @@ describe("admin: received and undo", () => {
     [["DELIVERED"], "collected"],
     [["RTO INITIATED"], "returned"],
     [["DELIVERED", "RTO DELIVERED"], "returned"],
-    [["CANCELLED"], "returned"],
     [["IN TRANSIT"], "to_collect"],
+    // Paid when Shiprocket cancelled it, so it was only flagged for review
+    [["CANCELLED"], "to_collect"],
   ])("undo catches up with %j that arrived in the meantime", async (labels, expected) => {
     const order = await make()
     await receive([order])

@@ -97,6 +97,7 @@ const samples = {
     totalAmount: 789,
     reason: "Requested by customer",
     refundInitiated: true,
+    paid: "yes",
   }),
   "payment-failed": templates.getPaymentFailedEmail({
     customerName: order.customerName,
