@@ -484,3 +484,63 @@ describe("logging and failures", () => {
     expect((await Cart.findOne()).whatsappReminderSentAt).toBeNull()
   })
 })
+
+// Until carts had ids, a late sync could recreate a cart moments after its order
+describe("cart that came back after its order", () => {
+  const cartWith = (products: any[], overrides: Record<string, any> = {}) =>
+    makeCart({ items: products.map((p) => ({ product: p._id, quantity: 1 })), createdAt: minutesAgo(60), ...overrides })
+  const orderOf = (products: any[], overrides: Record<string, unknown> = {}) =>
+    makeOrder({
+      items: products.map((p) => ({ product: p._id, quantity: 1, price: 200 })),
+      shippingAddress: { phone: "9876543210" },
+      createdAt: minutesAgo(61),
+      ...overrides,
+    })
+
+  it("isn't reminded when everything in it was just ordered (matched by phone or account)", async () => {
+    const wash = await makeProduct()
+    await cartWith([wash])
+    await orderOf([wash])
+
+    const user = await User.create({ name: "Asha", email: "asha@test.com", password: "x", phone: "9111111111" })
+    await cartWith([wash], { user: user._id, guestPhone: null })
+    await orderOf([wash], { user: user._id, shippingAddress: { phone: "9222222222" } })
+
+    const { data } = await run()
+    expect(data.sent).toBe(0)
+    expect(data.skipped.ordered).toBe(2)
+  })
+
+  it("isn't reminded when the same guest browser ordered with another phone", async () => {
+    const wash = await makeProduct()
+    const order = await orderOf([wash], { shippingAddress: { phone: "9222222222" } })
+    await cartWith([wash], { guestToken: "g1", status: "converted", convertedOrderId: order._id, convertedAt: minutesAgo(61) })
+    await cartWith([wash], { guestToken: "g1" })
+
+    const { data } = await run()
+    expect(data.sent).toBe(0)
+    expect(data.skipped.ordered).toBe(1)
+  })
+
+  it("names only what wasn't ordered", async () => {
+    const [wash, serum] = [await makeProduct("Face Wash"), await makeProduct("Serum")]
+    await cartWith([wash, serum])
+    await orderOf([wash])
+    expect((await run()).data.sent).toBe(1)
+    expect(sendCalls()[0].variables![1]).toBe("Serum")
+  })
+
+  it("still reminds for another size, an unpaid order, an older order or someone else's order", async () => {
+    const wash = await makeProduct()
+    const phones = ["9000000001", "9000000002", "9000000003", "9000000004"]
+    await cartWith([wash], { guestPhone: phones[0], items: [{ product: wash._id, quantity: 1, selectedSize: { size: "100", unit: "ml" } }] })
+    await orderOf([wash], { shippingAddress: { phone: phones[0] }, items: [{ product: wash._id, quantity: 1, price: 200, selectedSize: { size: "50", unit: "ml" } }] })
+    await cartWith([wash], { guestPhone: phones[1] })
+    await orderOf([wash], { shippingAddress: { phone: phones[1] }, paymentMethod: "ccavenue", paymentStatus: "pending" })
+    await cartWith([wash], { guestPhone: phones[2] })
+    await orderOf([wash], { shippingAddress: { phone: phones[2] }, createdAt: minutesAgo(60 * 26) })
+    await cartWith([wash], { guestPhone: phones[3] })
+    await orderOf([wash], { shippingAddress: { phone: "9222222222" } })
+    expect((await run()).data.sent).toBe(4)
+  })
+})

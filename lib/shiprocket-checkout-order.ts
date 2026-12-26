@@ -31,6 +31,7 @@ import { sendCapiPurchaseEvent, type RequestMeta } from "@/lib/meta-capi";
 import { isWithinPurchaseTrackingWindow, purchaseTrackingData } from "@/lib/meta-purchase";
 import { saveFastrrCustomer, isFastrrPlaceholderEmail } from "@/lib/fastrr-customers";
 import { isHiddenSize } from "@/lib/product-packs";
+import { convertCartForCheckout } from "@/lib/cart-server";
 
 // Duplicated in app/api/orders/route.ts and lib/shiprocket.ts too — kept as
 // a local copy rather than a shared import since each of those call sites
@@ -216,6 +217,13 @@ export async function upsertShiprocketCheckoutOrder(
   );
 
   if (payment.state === "paid" || payment.state === "cod") {
+    // First, so the cart is already done when the customer reaches the success
+    // page, and also if they never do. Does nothing for Shop Now orders.
+    try {
+      await convertCartForCheckout(order.shiprocketPlatformOrderId, order._id);
+    } catch (err) {
+      console.error(`[shiprocket-checkout-order] Failed to convert the cart of order ${order._id}:`, err);
+    }
     await finalizeConfirmedOrder(order._id);
     await saveFastrrCustomer(order);
     order = await Order.findById(order._id);

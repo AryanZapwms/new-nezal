@@ -13,7 +13,7 @@ import { autoCreateShiprocketOrder } from "@/lib/shiprocket";
 import { sendCapiPurchaseEvent, getRequestMeta } from "@/lib/meta-capi";
 import { syncUserContactFromOrder } from "@/lib/syncUserContact";
 import { sendOrderConfirmationWhatsApp } from "@/lib/whatsapp-order";
-import { CART_TOKEN_COOKIE, getOrCreateActiveCart, markCartConverted, setCartTokenCookie, type CartIdentity } from "@/lib/cart-server";
+import { CART_TOKEN_COOKIE, addCartRef, getOrCreateActiveCart, markCartConverted, parseCartRef, setCartTokenCookie, type CartIdentity } from "@/lib/cart-server";
 import { getActiveFlashSaleMap } from "@/lib/flashSale";
 import { resolveCurrentPrice } from "@/lib/pricing";
 import { isHiddenSize } from "@/lib/product-packs";
@@ -227,6 +227,8 @@ const realShippingBreakdown = shippingBreakdown ?? {
     const linkedCart = body.buyNow === true ? null : await getOrCreateActiveCart(cartIdentity);
     const orderCart = linkedCart?.cart;
     const newGuestToken = linkedCart?.newGuestToken;
+    // So a late sync of this browser's cart is recognised as already ordered
+    if (orderCart) await addCartRef(orderCart._id, parseCartRef(body.cartRef));
 
     const order = await Order.create({
       orderNumber,
@@ -251,7 +253,7 @@ const realShippingBreakdown = shippingBreakdown ?? {
     });
 
     if ((paymentMethod || "cod") === "cod") {
-      await markCartConverted(orderCart?._id, order._id);
+      await markCartConverted(orderCart?._id, order._id, verifiedItems);
     }
 
     if (user) await syncUserContactFromOrder(user._id, mappedAddress);

@@ -15,6 +15,7 @@ import { User } from "@/lib/models/user"
 import { getActiveFlashSaleMap, type FlashSaleInfo } from "@/lib/flashSale"
 import { resolveCurrentPrice } from "@/lib/pricing"
 import { isPackSize } from "@/lib/product-packs"
+import { includingLines, toCartLines, withoutLines, type CartLine } from "@/lib/cart-lines"
 
 export const CART_TOKEN_COOKIE = "nezal-cart-token"
 const CART_TOKEN_MAX_AGE_SECONDS = 180 * 24 * 60 * 60 // ~180 days
@@ -111,24 +112,210 @@ export async function getOrCreateActiveCart(identity: CartIdentity) {
   return { cart, newGuestToken }
 }
 
+// ─── Orders and late syncs ────────────────────────────────────────────────
+// The browser sends its cart one last time as a page is left, and that can
+// reach us after the order has already converted the cart. Every sync carries
+// the browser cart's id (cartRef). An order closes the ids of the cart it
+// converts, and a sync with a closed id can only add what wasn't ordered.
+
+/** A browser cart id from a request, or null if missing or malformed. */
+export function parseCartRef(raw: unknown): string | null {
+  return typeof raw === "string" && /^[A-Za-z0-9-]{8,64}$/.test(raw) ? raw : null
+}
+
+/** The converted cart this browser cart was ordered with, if it was. */
+export async function findOrderedCart(ref: string | null): Promise<{ orderedItems: CartLine[] } | null> {
+  if (!ref) return null
+  await connectDB()
+  const cart: any = await Cart.findOne({ refs: ref, status: "converted" })
+    .sort({ convertedAt: -1 })
+    .select("orderedItems")
+    .lean()
+  return cart ? { orderedItems: cart.orderedItems ?? [] } : null
+}
+
+/** Links a browser cart id to an active cart. False if the cart isn't active any more. */
+export async function addCartRef(cartId: mongoose.Types.ObjectId | string, ref: string | null): Promise<boolean> {
+  if (!ref) return true
+  const result = await Cart.updateOne({ _id: cartId, status: "active" }, { $addToSet: { refs: ref } })
+  return result.matchedCount > 0
+}
+
+const MAX_TRIES = 5
+
+/** Adds items to the identity's active cart, without touching what's there. */
+async function addItemsToActiveCart(identity: CartIdentity, items: any[]) {
+  let newGuestToken: string | null = null
+  for (let i = 0; i < MAX_TRIES && items.length > 0; i++) {
+    const { cart, newGuestToken: minted } = await getOrCreateActiveCart(
+      newGuestToken ? { kind: "guest", guestToken: newGuestToken } : identity,
+    )
+    newGuestToken = minted ?? newGuestToken
+    const current = cart.toObject()
+    // Only if nobody changed the cart since it was read
+    const result = await Cart.updateOne(
+      { _id: cart._id, status: "active", updatedAt: current.updatedAt },
+      { $set: { items: includingLines(current.items as any[], items), lastActivityAt: new Date() } },
+    )
+    if (result.matchedCount > 0) break
+  }
+  return newGuestToken
+}
+
+/**
+ * Saves a sync from the browser. `$set` replaces the cart's items (and contact
+ * fields), with two exceptions. If the browser cart was already ordered, only
+ * items that weren't part of the order are added. If the active cart has never
+ * seen this browser cart, its items (from another device, or moved there by
+ * convertCart) are kept too. `changed` tells the browser to take over the result.
+ */
+export async function saveSyncedCart(
+  identity: CartIdentity,
+  ref: string | null,
+  $set: { items?: SanitizedCartItem[] } & Record<string, unknown>,
+): Promise<{ ordered: boolean; changed: boolean; newGuestToken: string | null; itemCount: number }> {
+  let newGuestToken: string | null = null
+  let itemCount = $set.items?.length ?? 0
+  let changed = false
+
+  for (let i = 0; i < MAX_TRIES; i++) {
+    const owner: CartIdentity = newGuestToken ? { kind: "guest", guestToken: newGuestToken } : identity
+
+    const orderedCart = await findOrderedCart(ref)
+    if (orderedCart) {
+      const minted = await addItemsToActiveCart(owner, withoutLines($set.items ?? [], orderedCart.orderedItems))
+      return { ordered: true, changed: true, newGuestToken: minted ?? newGuestToken, itemCount }
+    }
+
+    const { cart, newGuestToken: minted } = await getOrCreateActiveCart(owner)
+    newGuestToken = minted ?? newGuestToken
+    if (!$set.items) itemCount = cart.items.length
+    let update = $set
+
+    if (ref) {
+      const { items: existing, refs } = cart.toObject() as any
+      if ($set.items && existing.length > 0 && !refs?.includes(ref)) {
+        const items = includingLines($set.items as any[], existing)
+        changed = items.length !== $set.items.length || items.some((item, index) => item !== $set.items![index])
+        update = { ...$set, items }
+      }
+      // Link first, then look again: an order placed in between either
+      // converts this cart (the write below finds nothing) or shows up here.
+      if (!(await addCartRef(cart._id, ref))) continue
+      if (await findOrderedCart(ref)) {
+        // Only if still active: the ordered cart itself must keep it
+        await Cart.updateOne({ _id: cart._id, status: "active" }, { $pull: { refs: ref } })
+        continue
+      }
+    }
+
+    // status: "active" guard — if the cart converted/merged in the meantime,
+    // leave that history alone rather than writing into it.
+    const result = await Cart.updateOne({ _id: cart._id, status: "active" }, { $set: update })
+    if (result.matchedCount > 0 || !ref) break
+  }
+  return { ordered: false, changed, newGuestToken, itemCount }
+}
+
+/**
+ * Converts one active cart for a confirmed order. Anything in it that wasn't
+ * ordered (added in another tab while paying, say) moves to a new cart.
+ * A null from `orderedFrom` means the whole cart was ordered.
+ */
+async function convertCart(
+  filter: Record<string, unknown>,
+  orderId: mongoose.Types.ObjectId | string,
+  orderedFrom: (cart: any) => CartLine[] | null,
+): Promise<boolean> {
+  await connectDB()
+  const found: any = await Cart.findOne({ ...filter, status: "active" }).lean()
+  if (!found) return false
+
+  const ordered = orderedFrom(found)
+  const cart: any = await Cart.findOneAndUpdate(
+    { _id: found._id, status: "active" }, // no-op if it already converted/isn't active
+    {
+      status: "converted",
+      convertedOrderId: orderId,
+      convertedAt: new Date(),
+      orderedItems: ordered ?? toCartLines(found.items),
+    },
+    { returnDocument: "before" },
+  ).lean()
+  if (!cart) return false
+
+  // A browser whose first syncs overlapped can have a second cart with the same items
+  const lines = ordered ?? toCartLines(cart.items)
+  for (const copy of (cart.refs?.length ? await Cart.find({ refs: { $in: cart.refs }, status: "active" }).lean() : []) as any[]) {
+    await Cart.updateOne(
+      { _id: copy._id, status: "active", updatedAt: copy.updatedAt },
+      { $set: { items: withoutLines(copy.items, lines) }, $pullAll: { refs: cart.refs } },
+    )
+  }
+
+  const owner: CartIdentity = cart.user
+    ? { kind: "user", userId: String(cart.user) }
+    : { kind: "guest", guestToken: cart.guestToken }
+  await addItemsToActiveCart(owner, withoutLines(cart.items, lines))
+  return true
+}
+
 export async function markCartConverted(
   cartId: mongoose.Types.ObjectId | string | null | undefined,
   orderId: mongoose.Types.ObjectId | string,
+  orderedItems?: any[],
 ) {
   if (!cartId) return
-  await connectDB()
-  await Cart.findOneAndUpdate(
-    { _id: cartId, status: "active" }, // no-op if it already converted/isn't active
-    { status: "converted", convertedOrderId: orderId, convertedAt: new Date() },
+  await convertCart({ _id: cartId }, orderId, () => (orderedItems ? toCartLines(orderedItems) : null))
+}
+
+/**
+ * Remembers which cart a Shiprocket checkout was started from and what was in
+ * it (app/api/shiprocket/initiate-checkout). Not called for Shop Now.
+ */
+export async function recordCartCheckout(
+  identity: CartIdentity,
+  ref: string | null,
+  checkoutOrderId: string,
+  items: any[],
+): Promise<string | null> {
+  const { cart, newGuestToken } = await getOrCreateActiveCart(identity)
+  if (!(await findOrderedCart(ref))) await addCartRef(cart._id, ref)
+  await Cart.updateOne(
+    { _id: cart._id, status: "active" },
+    {
+      $push: {
+        checkouts: {
+          $each: [{ orderId: checkoutOrderId, items: toCartLines(items), startedAt: new Date() }],
+          $slice: -10,
+        },
+      },
+    },
+  )
+  return newGuestToken
+}
+
+/** Converts the cart a Shiprocket checkout was started from, once its order is confirmed. */
+export async function convertCartForCheckout(
+  checkoutOrderId: string | null | undefined,
+  orderId: mongoose.Types.ObjectId | string,
+): Promise<boolean> {
+  if (!checkoutOrderId) return false
+  return convertCart(
+    { "checkouts.orderId": checkoutOrderId },
+    orderId,
+    (cart) => cart.checkouts.find((c: any) => c.orderId === checkoutOrderId)?.items ?? null,
   )
 }
 
 /**
- * Converts the visitor's active cart for an order placed OFF our site
- * (Shiprocket Custom Checkout), where no order route ever saw the cart. Only
- * a cart last touched before the order existed (plus a small grace window)
- * is converted, so revisiting an old success URL can't swallow a cart the
- * shopper started afterwards.
+ * For the success page of an order placed OFF our site (Shiprocket Custom
+ * Checkout). Normally the cart was already converted when the order was
+ * confirmed (convertCartForCheckout) and this does nothing. Otherwise (the
+ * checkout wasn't recorded) it converts the visitor's own cart, but only one
+ * that existed before the order and was last touched before it (plus a small
+ * grace window). An order or checkout converts at most one cart, so reopening
+ * an old success URL can't swallow a newer one.
  */
 const OFFSITE_CONVERSION_GRACE_MS = 10 * 60 * 1000
 
@@ -136,6 +323,7 @@ export async function convertCartForOffsiteOrder(
   identity: CartIdentity,
   orderId: mongoose.Types.ObjectId | string,
   orderCreatedAt: Date,
+  checkoutOrderId?: string | null,
 ) {
   const owner =
     identity.kind === "user"
@@ -146,13 +334,16 @@ export async function convertCartForOffsiteOrder(
   if (!owner) return
 
   await connectDB()
-  await Cart.findOneAndUpdate(
+  if (await Cart.exists({ convertedOrderId: orderId })) return
+  if (checkoutOrderId && (await Cart.exists({ "checkouts.orderId": checkoutOrderId, status: "converted" }))) return
+  await convertCart(
     {
       ...owner,
-      status: "active",
+      createdAt: { $lte: new Date(orderCreatedAt) },
       lastActivityAt: { $lte: new Date(new Date(orderCreatedAt).getTime() + OFFSITE_CONVERSION_GRACE_MS) },
     },
-    { status: "converted", convertedOrderId: orderId, convertedAt: new Date() },
+    orderId,
+    (cart) => cart.checkouts?.at(-1)?.items ?? null,
   )
 }
 

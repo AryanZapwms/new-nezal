@@ -11,7 +11,7 @@ import { orderSummaryFields } from "@/lib/email-templates"
 import { autoCreateShiprocketOrder } from "@/lib/shiprocket"
 import { sendCapiPurchaseEvent, getRequestMeta } from "@/lib/meta-capi"
 import { syncUserContactFromOrder } from "@/lib/syncUserContact"
-import { CART_TOKEN_COOKIE, getOrCreateActiveCart, markCartConverted, setCartTokenCookie, type CartIdentity } from "@/lib/cart-server"
+import { CART_TOKEN_COOKIE, addCartRef, getOrCreateActiveCart, markCartConverted, parseCartRef, setCartTokenCookie, type CartIdentity } from "@/lib/cart-server"
 import { getActiveFlashSaleMap } from "@/lib/flashSale"
 import { resolveCurrentPrice } from "@/lib/pricing"
 import { isHiddenSize } from "@/lib/product-packs"
@@ -29,7 +29,7 @@ const razorpay = new Razorpay({
 
 export async function POST(request: NextRequest) {
   try {
-    const { razorpayOrderId, razorpayPaymentId, razorpaySignature, items, shippingAddress, totalAmount, shippingAmount, couponCode, buyNow } = await request.json()
+    const { razorpayOrderId, razorpayPaymentId, razorpaySignature, items, shippingAddress, totalAmount, shippingAmount, couponCode, buyNow, cartRef } = await request.json()
 
     const body = razorpayOrderId + "|" + razorpayPaymentId
     const expectedSignature = crypto.createHmac("sha256", process.env.RAZORPAY_KEY_SECRET!).update(body).digest("hex")
@@ -183,6 +183,8 @@ const finalOrderTotal = couponDiscrepancy ? razorpayOrder.amount / 100 : realTot
     const linkedCart = buyNow === true ? null : await getOrCreateActiveCart(cartIdentity)
     const orderCart = linkedCart?.cart
     const newGuestToken = linkedCart?.newGuestToken
+    // So a late sync of this browser's cart is recognised as already ordered
+    if (orderCart) await addCartRef(orderCart._id, parseCartRef(cartRef))
 
     // Find a pending order to update — match by user OR guest email
     existingOrder = await Order.findOne(
@@ -260,7 +262,7 @@ const finalOrderTotal = couponDiscrepancy ? razorpayOrder.amount / 100 : realTot
 
     // Signature already verified above and payment status is "completed" —
     // this is a confirmed purchase, so convert now.
-    await markCartConverted(orderCart?._id, order._id)
+    await markCartConverted(orderCart?._id, order._id, verifiedItems)
 
     if (user) await syncUserContactFromOrder(user._id, mappedAddress);
 

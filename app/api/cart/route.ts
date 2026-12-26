@@ -11,15 +11,23 @@
 // optional here, not just "empty array means clear" — omitting it must
 // leave the cart's items untouched, or every contact-info-only PUT would
 // silently wipe the shopper's cart.
+//
+// `cartRef` is the browser cart's id. If that cart was already ordered, GET
+// says so (`ordered`), and PUT doesn't bring the ordered items back. Whenever
+// PUT saved something other than what was sent, it answers with the `items`
+// that are really in the cart now — see lib/cart-server.ts.
+// `touch` (sent when a page with a synced cart is left) only records activity.
 import { NextRequest, NextResponse } from "next/server"
 import { connectDB } from "@/lib/db"
 import { Cart } from "@/lib/models/cart"
 import {
   resolveCartIdentity,
-  getOrCreateActiveCart,
+  findOrderedCart,
   getSerializedCartForIdentity,
+  parseCartRef,
   sanitizeCartItems,
   sanitizeGuestPhone,
+  saveSyncedCart,
   setCartTokenCookie,
 } from "@/lib/cart-server"
 
@@ -28,7 +36,8 @@ export async function GET(request: NextRequest) {
     await connectDB()
     const identity = await resolveCartIdentity(request)
     const { items, guestPhone, whatsappConsent } = await getSerializedCartForIdentity(identity)
-    return NextResponse.json({ items, guestPhone, whatsappConsent })
+    const ordered = !!(await findOrderedCart(parseCartRef(request.nextUrl.searchParams.get("ref"))))
+    return NextResponse.json({ items, guestPhone, whatsappConsent, ordered })
   } catch (error) {
     console.error("Error fetching cart:", error)
     return NextResponse.json({ error: "Failed to fetch cart" }, { status: 500 })
@@ -41,7 +50,12 @@ export async function PUT(request: NextRequest) {
 
     await connectDB()
     const identity = await resolveCartIdentity(request)
-    const { cart, newGuestToken } = await getOrCreateActiveCart(identity)
+    const ref = parseCartRef(body?.cartRef)
+
+    if (body?.touch === true) {
+      if (ref) await Cart.updateOne({ refs: ref, status: "active" }, { $set: { lastActivityAt: new Date() } })
+      return NextResponse.json({ success: true })
+    }
 
     // One atomic $set rather than load → mutate → save(). The client fires
     // several PUTs for the same cart close together (debounced item sync,
@@ -50,12 +64,9 @@ export async function PUT(request: NextRequest) {
     // with a VersionError. Items were already replaced wholesale, so
     // last-write-wins is the same semantics without the conflict.
     const $set: Record<string, unknown> = { lastActivityAt: new Date() }
-    let itemCount = cart.items.length
 
     if (Array.isArray(body?.items)) {
-      const items = sanitizeCartItems(body.items)
-      $set.items = items
-      itemCount = items.length
+      $set.items = sanitizeCartItems(body.items)
     }
 
     if (body?.guestPhone !== undefined) {
@@ -70,11 +81,12 @@ export async function PUT(request: NextRequest) {
       $set.whatsappConsent = body.whatsappConsent
     }
 
-    // status: "active" guard — if the cart converted/merged in the meantime,
-    // leave that history alone rather than writing into it.
-    await Cart.updateOne({ _id: cart._id, status: "active" }, { $set })
+    const { ordered, changed, newGuestToken, itemCount } = await saveSyncedCart(identity, ref, $set)
 
-    const res = NextResponse.json({ success: true, itemCount })
+    const current = changed
+      ? await getSerializedCartForIdentity(newGuestToken ? { kind: "guest", guestToken: newGuestToken } : identity)
+      : null
+    const res = NextResponse.json({ success: true, itemCount, ...(current ? { ordered, items: current.items } : {}) })
     if (newGuestToken) setCartTokenCookie(res, newGuestToken)
     return res
   } catch (error) {

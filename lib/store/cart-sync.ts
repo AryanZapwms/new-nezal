@@ -10,7 +10,13 @@
 // the real cart. If the server is unreachable, the shopper never sees an
 // error — we just log and move on. See components/cart-hydrator.tsx, which
 // calls initCartSync() once, after it finishes reconciling on load.
-import { useCartStore } from "./cart-store"
+//
+// Every sync carries the cart's id (cartRef). The last sync of a page being
+// left can reach the server after the order it led to: the server then
+// answers with what is really in the cart, and never brings the ordered items
+// back (lib/cart-server.ts).
+import { newCartRef, useCartStore, type CartItem } from "./cart-store"
+import { withLocalChanges } from "@/lib/cart-lines"
 
 const SYNC_DEBOUNCE_MS = 500
 
@@ -30,8 +36,21 @@ let started = false
 // without weakening the real case: a cart that genuinely goes from
 // non-empty back to empty (items added then removed) still syncs correctly.
 let everHadItems = false
+// True while taking over a change another tab made: that tab syncs it
+let fromOtherTab = false
+let pushing = false
 
-function serializeItemsForSync() {
+/** The cart's id, giving it one first if it's new or from before ids existed. */
+export function ensureCartRef(): string {
+  const { cartRef, items } = useCartStore.getState()
+  if (cartRef) return cartRef
+  const created = newCartRef()
+  // unsynced: the server doesn't know a cart by this id yet
+  useCartStore.setState({ cartRef: created, unsynced: items.length > 0 })
+  return created
+}
+
+export function serializeItemsForSync() {
   return useCartStore.getState().items.map((item) => ({
     product: item.productId,
     quantity: item.quantity,
@@ -41,30 +60,104 @@ function serializeItemsForSync() {
   }))
 }
 
+/**
+ * Takes over the server's cart, keeping what the shopper changed since
+ * `before` (while the request was under way). `ordered`: the cart we had was
+ * bought, so what's left is a new cart.
+ */
+export function adoptServerCart(serverItems: CartItem[], before: CartItem[], ordered = false) {
+  const now = useCartStore.getState().items
+  const items = withLocalChanges(serverItems, before, now)
+  useCartStore.setState({
+    items,
+    ...(ordered ? { cartRef: newCartRef() } : {}),
+    unsynced: now !== before || (ordered && items.length > 0),
+  })
+}
+
 async function pushCartToServer(keepalive = false) {
+  const cartRef = ensureCartRef()
+  const { items } = useCartStore.getState()
   try {
-    await fetch("/api/cart", {
+    const res = await fetch("/api/cart", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ items: serializeItemsForSync() }),
+      body: JSON.stringify({ items: serializeItemsForSync(), cartRef }),
       // keepalive lets this last sync survive the page unloading — used for
       // the pagehide/visibilitychange flush below. fetch(keepalive) is used
       // instead of navigator.sendBeacon because sendBeacon can only send
       // same-origin POST and can't carry our PUT/JSON contract.
       keepalive,
     })
+    const data = res.ok ? await res.json() : null
+    const current = useCartStore.getState()
+    if (!data || current.cartRef !== cartRef) return // failed, or another cart by now
+    if (Array.isArray(data.items)) adoptServerCart(data.items, items, !!data.ordered)
+    else if (current.items === items) useCartStore.setState({ unsynced: false })
   } catch (err) {
     // Best-effort mirror — never let a sync failure affect the shopping cart.
     console.error("[cart-sync] failed to sync cart to server:", err)
   }
 }
 
+// One at a time: on a slow connection an older sync could otherwise arrive
+// after a newer one and undo it.
+async function syncNow() {
+  if (pushing) return
+  pushing = true
+  try {
+    let sent: CartItem[] | null = null
+    // Again if the cart changed meanwhile (a failed sync waits for the next change or page)
+    while (useCartStore.getState().unsynced && useCartStore.getState().items !== sent) {
+      sent = useCartStore.getState().items
+      await pushCartToServer()
+    }
+  } finally {
+    pushing = false
+  }
+}
+
+function scheduleSync() {
+  if (debounceTimer) clearTimeout(debounceTimer)
+  debounceTimer = setTimeout(syncNow, SYNC_DEBOUNCE_MS)
+}
+
+// The page is being hidden or left: send what hasn't been confirmed yet, or
+// only that the shopper was still here if everything has.
 function flushNow() {
   if (debounceTimer) {
     clearTimeout(debounceTimer)
     debounceTimer = null
   }
-  pushCartToServer(true)
+  const { items, cartRef, unsynced } = useCartStore.getState()
+  if (unsynced) {
+    pushCartToServer(true)
+  } else if (items.length > 0 && cartRef) {
+    fetch("/api/cart", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ cartRef, touch: true }),
+      keepalive: true,
+    }).catch(() => {})
+  }
+}
+
+/** If this cart was already ordered, takes the ordered items out. */
+export async function dropOrderedItems() {
+  const { items, cartRef } = useCartStore.getState()
+  if (!cartRef || items.length === 0) return
+  const res = await fetch(`/api/cart?ref=${encodeURIComponent(cartRef)}`, { cache: "no-store" })
+  if (res.ok && (await res.json()).ordered) await pushCartToServer()
+}
+
+// Reads the cart other tabs saved, so this one doesn't show or save an old copy
+function readOtherTabs() {
+  fromOtherTab = true
+  try {
+    useCartStore.persist.rehydrate()
+  } finally {
+    fromOtherTab = false
+  }
 }
 
 /** Idempotent — safe to call more than once (components/cart-hydrator.tsx does). */
@@ -76,6 +169,10 @@ export function initCartSync() {
 
   useCartStore.subscribe((state, prevState) => {
     if (state.items === prevState.items) return
+    if (fromOtherTab) {
+      everHadItems ||= state.items.length > 0
+      return
+    }
 
     if (state.items.length > 0) {
       everHadItems = true
@@ -86,14 +183,29 @@ export function initCartSync() {
       return
     }
 
-    if (debounceTimer) clearTimeout(debounceTimer)
-    debounceTimer = setTimeout(() => pushCartToServer(false), SYNC_DEBOUNCE_MS)
+    ensureCartRef()
+    useCartStore.setState({ unsynced: true })
+    scheduleSync()
+  })
+
+  window.addEventListener("storage", (event) => {
+    if (event.key === useCartStore.persist.getOptions().name && event.newValue) readOtherTabs()
+  })
+  // Back button: the page comes back exactly as it was left, old cart included
+  window.addEventListener("pageshow", (event) => {
+    if (!event.persisted) return
+    readOtherTabs()
+    dropOrderedItems().catch(() => {})
   })
 
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "hidden") flushNow()
   })
   window.addEventListener("pagehide", flushNow)
+
+  // Changes the last page couldn't confirm, or a cart from before carts had ids
+  if (everHadItems) ensureCartRef()
+  if (useCartStore.getState().unsynced) scheduleSync()
 }
 
 /**

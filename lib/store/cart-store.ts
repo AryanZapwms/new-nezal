@@ -2,6 +2,7 @@
 import { create } from "zustand"
 import { persist } from "zustand/middleware"
 import { trackAddToCart } from "@/lib/facebook-pixel"
+import { withoutLines, type CartLine } from "@/lib/cart-lines"
 import {
   engageProduct,
   engageTrack,
@@ -43,6 +44,12 @@ export interface CartItem {
 
 interface CartStore {
   items: CartItem[]
+  // This cart's id, sent with every sync (lib/store/cart-sync.ts). An order
+  // closes it, so a late sync can't bring the ordered items back; the cart
+  // after that gets a new one.
+  cartRef?: string
+  // Changed since the server last confirmed a sync
+  unsynced?: boolean
   // `details`: what Engage 360's addtocart sends beyond the cart item's own
   // fields, from callers that have them (the product page)
   addItem: (item: CartItem, details?: EngageProductDetails) => void
@@ -50,8 +57,16 @@ interface CartStore {
   removeRitual: (ritualSlug: string) => void
   updateQuantity: (productId: string, quantity: number, selectedSize?: Size) => void
   clearCart: () => void
+  // Takes a placed order's items out and starts a new cart with what's left
+  removeOrdered: (ordered: CartLine[]) => void
   getTotalPrice: () => number
   getTotalItems: () => number
+}
+
+export function newCartRef(): string {
+  // randomUUID() needs a secure context and a 2022+ browser
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") return crypto.randomUUID()
+  return Array.from({ length: 4 }, () => Math.random().toString(36).slice(2, 10).padEnd(8, "0")).join("-")
 }
 
 const isSameSize = (a?: Size, b?: Size) => {
@@ -151,7 +166,11 @@ export const useCartStore = create<CartStore>()(
       },
 
       clearCart: () => {
-        set({ items: [] })
+        set({ items: [], cartRef: newCartRef() })
+      },
+
+      removeOrdered: (ordered: CartLine[]) => {
+        set((state) => ({ items: withoutLines(state.items, ordered), cartRef: newCartRef() }))
       },
 
       getTotalPrice: () => {

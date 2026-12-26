@@ -20,9 +20,12 @@
 //   - opted out: the phone is in lib/models/whatsapp-opt-out.ts (phone-keyed,
 //     not cart-keyed — see that file for why).
 //   - ordered: the customer has placed an order since the cart was created.
-//     Orders from our own checkout convert their cart on the spot, so this
-//     mostly catches Shiprocket checkout orders, which only convert the cart
-//     if the customer makes it back to /checkout/success.
+//     Orders normally convert their cart as soon as they are confirmed, so
+//     this is a second check.
+//   - already bought: everything in the cart was in an order the customer
+//     placed in the day BEFORE the cart was created. Until cart ids existed
+//     (lib/cart-server.ts), a late sync could recreate a cart right after its
+//     order. If only some items were bought, the reminder names the others.
 //
 // Test mode is the default — WHATSAPP_REMINDER_MODE must be exactly "live"
 // to leave it. In test mode only carts whose phone is WHATSAPP_TEST_PHONE
@@ -44,6 +47,7 @@ import { Cart } from "@/lib/models/cart"
 import { Order } from "@/lib/models/order"
 import { WhatsAppOptOut } from "@/lib/models/whatsapp-opt-out"
 import { WhatsAppMessageLog } from "@/lib/models/whatsapp-message-log"
+import { lineKey } from "@/lib/cart-lines"
 import { getWhatsAppTestMode, sendWhatsAppTemplate, toWhatsAppPhone, ScaleChatError } from "@/lib/whatsapp"
 
 const REMINDER_DELAY_MINUTES = 45 // wait this long since the cart's last real activity
@@ -61,6 +65,7 @@ const REMINDER_LANGUAGE = "en"
 // the cart page opens — not one from our own Coupon collection, so the same
 // code goes to everyone and nothing here can check it's still active.
 const REMINDER_DISCOUNT = "10% (code CART10)"
+const RECENT_ORDER_HOURS = 24 // an order this long before the cart counts as "already bought"
 const BATCH_SIZE = 100 // candidate carts inspected per run, not guaranteed sends
 const MAX_ATTEMPTS = 3 // tries per cart when ScaleChat refuses the request
 const MAX_CONSECUTIVE_FAILURES = 3 // then stop the run — ScaleChat is down or misconfigured
@@ -68,7 +73,7 @@ const MAX_CONSECUTIVE_FAILURES = 3 // then stop the run — ScaleChat is down or
 const SKIP_REASONS = {
   noPhone: "no phone number on the cart or the account",
   optedOut: "phone has opted out",
-  ordered: "customer has placed an order since this cart was created",
+  ordered: "customer has already ordered what is in this cart, or has ordered since it was created",
   notTestNumber: "test mode — not the test number",
   claimed: "taken by another run, or the customer came back",
 } as const
@@ -124,27 +129,42 @@ function isPlacedOrder(order: any): boolean {
   return true // cash on delivery
 }
 
-// Ids of the carts whose customer — matched by cart, account or phone — has
-// placed an order since the cart was created. One query for the whole batch.
-async function findOrderedCartIds(carts: any[], phoneByCartId: Map<string, string>): Promise<Set<string>> {
-  const ordered = new Set<string>()
-  if (carts.length === 0) return ordered
+// What is still worth a reminder in each cart: nothing if its customer —
+// matched by cart, account, phone or guest browser — has placed an order since
+// the cart was created, otherwise the items not in their orders of the day
+// before that. Batched, not one query per cart.
+async function findItemsToRemind(carts: any[], phoneByCartId: Map<string, string>): Promise<Map<string, any[]>> {
+  const toRemind = new Map<string, any[]>()
+  if (carts.length === 0) return toRemind
 
   // Orders store a bare 10-digit phone (sanitizePhone in app/api/orders/route.ts
   // and lib/shiprocket-checkout-order.ts), the same form normalizePhone gives.
   const phones = Array.from(new Set(Array.from(phoneByCartId.values()).map(normalizePhone)))
   const earliestCart = new Date(Math.min(...carts.map((cart) => new Date(cart.createdAt).getTime())))
 
+  const ordersSince = new Date(earliestCart.getTime() - RECENT_ORDER_HOURS * 60 * 60 * 1000)
+
+  // Orders placed from the same guest browser, whatever phone they were given
+  const convertedCarts: any[] = await Cart.find({
+    guestToken: { $in: carts.map((cart) => cart.guestToken).filter(Boolean) },
+    status: "converted",
+    convertedAt: { $gte: ordersSince },
+  })
+    .select("guestToken convertedOrderId")
+    .lean()
+  const guestTokenByOrderId = new Map(convertedCarts.map((c) => [String(c.convertedOrderId), c.guestToken]))
+
   const orders: any[] = await Order.find({
-    createdAt: { $gte: earliestCart },
+    createdAt: { $gte: ordersSince },
     $or: [
+      { _id: { $in: convertedCarts.map((c) => c.convertedOrderId).filter(Boolean) } },
       { cartId: { $in: carts.map((cart) => cart._id) } },
       { user: { $in: carts.map((cart) => cart.user?._id).filter(Boolean) } },
       { guestPhone: { $in: phones } },
       { "shippingAddress.phone": { $in: phones } },
     ],
   })
-    .select("user cartId guestPhone shippingAddress.phone createdAt paymentStatus paymentMethod shiprocketPaymentType")
+    .select("user cartId guestPhone shippingAddress.phone createdAt paymentStatus paymentMethod shiprocketPaymentType items")
     .lean()
 
   for (const cart of carts) {
@@ -154,19 +174,29 @@ async function findOrderedCartIds(carts: any[], phoneByCartId: Map<string, strin
     const phone = rawPhone ? normalizePhone(rawPhone) : null
     const cartCreatedAt = new Date(cart.createdAt).getTime()
 
-    const hasOrder = orders.some(
+    const customerOrders = orders.filter(
       (order) =>
         isPlacedOrder(order) &&
-        new Date(order.createdAt).getTime() >= cartCreatedAt &&
         (String(order.cartId) === cartId ||
           (userId !== null && String(order.user) === userId) ||
+          (cart.guestToken && guestTokenByOrderId.get(String(order._id)) === cart.guestToken) ||
           (phone !== null &&
             [order.guestPhone, order.shippingAddress?.phone].some((p) => p && normalizePhone(p) === phone))),
     )
-    if (hasOrder) ordered.add(cartId)
+    if (customerOrders.some((order) => new Date(order.createdAt).getTime() >= cartCreatedAt)) {
+      toRemind.set(cartId, [])
+      continue
+    }
+
+    const bought = new Set(
+      customerOrders
+        .filter((o) => new Date(o.createdAt).getTime() >= cartCreatedAt - RECENT_ORDER_HOURS * 60 * 60 * 1000)
+        .flatMap((o) => (o.items ?? []).filter((item: any) => item.product).map(lineKey)),
+    )
+    toRemind.set(cartId, cart.items.filter((item: any) => !item.product || !bought.has(lineKey(item))))
   }
 
-  return ordered
+  return toRemind
 }
 
 async function logSend(entry: {
@@ -258,7 +288,7 @@ export async function GET(request: NextRequest) {
     : []
   const optedOutPhones = new Set(optedOutDocs.map((d: any) => d.phone))
 
-  const orderedCartIds = await findOrderedCartIds(candidates, phoneByCartId)
+  const itemsToRemind = await findItemsToRemind(candidates, phoneByCartId)
 
   const results: CronResult[] = []
   const skipped: Record<SkipReason, number> = { noPhone: 0, optedOut: 0, ordered: 0, notTestNumber: 0, claimed: 0 }
@@ -286,7 +316,8 @@ export async function GET(request: NextRequest) {
       skip("optedOut")
       continue
     }
-    if (orderedCartIds.has(cartId)) {
+    const items = itemsToRemind.get(cartId) ?? []
+    if (items.length === 0) {
       skip("ordered")
       continue
     }
@@ -294,7 +325,7 @@ export async function GET(request: NextRequest) {
     // Body placeholders, in the order the template was approved with.
     const variables = [
       cleanVariable((user?.name ?? "").trim().split(/\s+/)[0]) || "there",
-      describeItems(cart.items as any[]),
+      describeItems(items),
       REMINDER_DISCOUNT,
     ]
 
