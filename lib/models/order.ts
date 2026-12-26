@@ -1,5 +1,6 @@
 // lib/models/order.ts
 import mongoose from "mongoose"
+import { COD_STATUSES } from "@/lib/cod-status"
 
 const orderSchema = new mongoose.Schema(
   {
@@ -171,6 +172,27 @@ ccavenueBankRefNo: { type: String, default: null },
     // as it could be; reviewNotes explains exactly what needs a human.
     needsReview: { type: Boolean, default: false },
     reviewNotes: { type: [String], default: [] },
+
+    // ── Cash on delivery ──────────────────────────────────
+    // Where a COD order's cash is (lib/cod-status.ts). Separate from
+    // paymentStatus. No defaults on purpose: prepaid orders and orders from
+    // before this field have nothing here, and admin shows those COD orders as
+    // "Not set". Changed only by lib/cod-tracking.ts once the order is placed.
+    codTracking: {
+      status: { type: String, enum: [...COD_STATUSES] },
+      collectedAt: { type: Date },
+      returnedAt: { type: Date },
+      receivedOn: { type: Date },     // the day the money arrived, as given by the admin
+      reference: { type: String },    // Shiprocket remittance or bank reference
+      receivedBy: { type: String },   // admin's email
+      receivedAt: { type: Date },     // when the admin confirmed it
+      receivedFrom: { type: String }, // state before "received", for undo
+      batch: { type: String },
+      history: {
+        type: [{ _id: false, from: String, to: String, at: Date, by: String, receivedOn: Date, reference: String }],
+        default: undefined,
+      },
+    },
 
     // ── Coupon ────────────────────────────────────────────
     couponCode:     { type: String, default: null },

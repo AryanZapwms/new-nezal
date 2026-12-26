@@ -2,6 +2,7 @@
 import { connectDB } from "@/lib/db";
 import { Order } from "@/lib/models/order";
 import { User } from "@/lib/models/user";
+import { COD_ORDER_FILTER, COD_STATES, codStateFilter, type CodState } from "@/lib/cod-status";
 import { getServerSession } from "next-auth";
 import { type NextRequest, NextResponse } from "next/server";
 
@@ -30,6 +31,10 @@ export async function GET(request: NextRequest) {
     const page = Math.max(1, parseInt(searchParams.get("page") || "1", 10) || 1);
     const limit = Math.max(1, parseInt(searchParams.get("limit") || "20", 10) || 20);
     const search = searchParams.get("search")?.trim();
+    const cod = searchParams.get("cod");
+    if (cod && !COD_STATES.includes(cod as CodState)) {
+      return NextResponse.json({ error: "Unknown COD status" }, { status: 400 });
+    }
 
     // Search matches the same fields the admin UI used to filter client-side:
     // order number, guest name/email, or the linked user's name/email.
@@ -48,10 +53,12 @@ export async function GET(request: NextRequest) {
       };
     }
 
+    if (cod) filter = { $and: [filter, codStateFilter(cod as CodState)] };
+
     const skip = (page - 1) * limit;
 
     // Stats cards always reflect ALL orders, independent of search/pagination.
-    const [orders, total, totalOrders, completed, shipped, pending, feesAgg] = await Promise.all([
+    const [orders, total, totalOrders, completed, shipped, pending, feesAgg, codAgg] = await Promise.all([
       Order.find(filter)
         .sort({ createdAt: -1 })
         .skip(skip)
@@ -90,6 +97,16 @@ export async function GET(request: NextRequest) {
           },
         },
       ]),
+      Order.aggregate([
+        { $match: COD_ORDER_FILTER },
+        {
+          $group: {
+            _id: { $ifNull: ["$codTracking.status", "not_set"] },
+            count: { $sum: 1 },
+            amount: { $sum: "$totalAmount" },
+          },
+        },
+      ]),
     ]);
 
     return NextResponse.json({
@@ -104,6 +121,13 @@ export async function GET(request: NextRequest) {
         pending,
         shipped,
         feesCollected: feesAgg[0]?.total ?? 0,
+        // Orders and money in each COD state, all orders
+        cod: Object.fromEntries(
+          COD_STATES.map((state) => {
+            const group = codAgg.find((g) => g._id === state);
+            return [state, { count: group?.count ?? 0, amount: group?.amount ?? 0 }];
+          })
+        ),
       },
     });
   } catch (error) {

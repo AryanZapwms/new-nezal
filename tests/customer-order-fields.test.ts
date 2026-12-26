@@ -37,7 +37,7 @@ import { CUSTOMER_HIDDEN_ORDER_FIELDS, CUSTOMER_ORDER_PROJECTION, withoutInterna
 const USER_ID = "64b000000000000000000001"
 const ORDER_ID = "64b0000000000000000000aa"
 
-// As stored: the customer's fields plus the three internal ones
+// As stored: the customer's fields plus the internal ones
 function storedOrder(overrides: Record<string, unknown> = {}) {
   return {
     _id: ORDER_ID,
@@ -52,6 +52,7 @@ function storedOrder(overrides: Record<string, unknown> = {}) {
     reviewNotes: ["Shipping address edited in admin by admin@example.com on 2026-11-17T00:00:00.000Z. Previous: …"],
     needsReview: true,
     shiprocketError: "Shiprocket order creation failed (HTTP 422): {}",
+    codTracking: { status: "received", receivedBy: "admin@example.com", reference: "FAKE-REF" },
     ...overrides,
   }
 }
@@ -90,8 +91,8 @@ beforeEach(() => {
 })
 
 describe("customer order responses leave out admin-only fields", () => {
-  it("hides exactly reviewNotes, needsReview and shiprocketError", () => {
-    expect(CUSTOMER_ORDER_PROJECTION).toBe("-reviewNotes -needsReview -shiprocketError")
+  it("hides exactly reviewNotes, needsReview, shiprocketError and codTracking", () => {
+    expect(CUSTOMER_ORDER_PROJECTION).toBe("-reviewNotes -needsReview -shiprocketError -codTracking")
 
     const copy = withoutInternalOrderFields(storedOrder())
     expectNoInternalFields(copy)

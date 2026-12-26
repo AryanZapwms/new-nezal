@@ -4,6 +4,7 @@ import { User } from "@/lib/models/user"
 import { getServerSession } from "next-auth"
 import { type NextRequest, NextResponse } from "next/server"
 import { cancelShiprocketOrder } from "@/lib/shiprocket"
+import { releaseCancelledCod } from "@/lib/cod-tracking"
 import { isOrderOwnedBy, withoutInternalOrderFields } from "@/lib/order-access"
 import mongoose from "mongoose"
 
@@ -75,6 +76,7 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
         adminNote: null,
       }
       await order.save()
+      await releaseCancelledCod(order._id, "Cancelled by the customer")
       // Stripped from the response, not the query: this document is saved above
       return NextResponse.json({ success: true, type: "cancel", order: withoutInternalOrderFields(order.toJSON()) })
     }

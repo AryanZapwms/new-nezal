@@ -160,7 +160,7 @@ const totalGST = items.reduce((sum, item) => {
             className="border border-border rounded-2xl shadow-none bg-card overflow-hidden"
           >
             <CardContent className="p-4">
-              <div className="flex gap-4">
+              <div className="flex gap-3 sm:gap-4">
                 <div className="relative w-20 h-20 sm:w-24 sm:h-24 bg-muted rounded-xl overflow-hidden flex-shrink-0">
                   {item.image ? (
                     <Image src={item.image} alt={item.name} fill sizes="96px" className="object-cover" />
@@ -193,15 +193,16 @@ const totalGST = items.reduce((sum, item) => {
                     </div>
                   )}
 
-                  <div className="flex items-center justify-between mt-4">
-                    <div className="flex items-center border border-border rounded-lg overflow-hidden">
+                  <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 mt-4">
+                    <div className="flex shrink-0 items-center border border-border rounded-lg overflow-hidden">
                       <button
                         onClick={() => updateQuantity(item.productId, Math.max(1, item.quantity - 1), item.selectedSize)}
+                        aria-label={`Reduce quantity of ${item.name}`}
                         className="px-3 py-1.5 text-foreground hover:bg-muted font-medium transition-colors"
                       >
                         −
                       </button>
-                      <span className="px-4 py-1.5 font-semibold text-foreground border-x border-border">
+                      <span className="px-2.5 sm:px-4 py-1.5 font-semibold text-foreground border-x border-border">
                         {item.quantity}
                       </span>
                       <button
@@ -212,14 +213,15 @@ const totalGST = items.reduce((sum, item) => {
                             updateQuantity(item.productId, item.quantity + 1, item.selectedSize)
                           }
                         }}
+                        aria-label={`Increase quantity of ${item.name}`}
                         className="px-3 py-1.5 text-foreground hover:bg-muted font-medium transition-colors"
                       >
                         +
                       </button>
                     </div>
 
-                    <div className="text-right">
-                      <div className="flex items-center justify-end gap-2">
+                    <div className="ml-auto text-right">
+                      <div className="flex flex-wrap items-center justify-end gap-x-2">
                         {hasItemDiscount && (
                           <span className="text-sm text-muted-foreground line-through text-red-400">
                             ₹{(item.price * item.quantity).toFixed(2)}
@@ -279,7 +281,7 @@ const totalGST = items.reduce((sum, item) => {
                 return (
                 <div
                   key={`${item.productId}-${item.selectedSize ? `${item.selectedSize.size}-${item.selectedSize.quantity}${item.selectedSize.unit}` : "default"}`}
-                  className="flex gap-4"
+                  className="flex gap-3 sm:gap-4"
                 >
                   <div className="relative w-20 h-20 bg-muted rounded-xl overflow-hidden flex-shrink-0">
                     {item.image ? (
@@ -303,10 +305,11 @@ const totalGST = items.reduce((sum, item) => {
 
                     <PriceUpdatedNote change={priceChanges[cartItemKey(item)]} className="mt-1" />
 
-                    <div className="flex items-center justify-between mt-3">
-                      <div className="flex items-center border border-border rounded-lg overflow-hidden">
+                    <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 mt-3">
+                      <div className="flex shrink-0 items-center border border-border rounded-lg overflow-hidden">
                         <button
                           onClick={() => updateQuantity(item.productId, Math.max(1, item.quantity - 1), item.selectedSize)}
+                          aria-label={`Reduce quantity of ${item.name}`}
                           className="px-3 py-1 text-foreground hover:bg-muted font-medium transition-colors"
                         >
                           −
@@ -322,14 +325,15 @@ const totalGST = items.reduce((sum, item) => {
                               updateQuantity(item.productId, item.quantity + 1, item.selectedSize)
                             }
                           }}
+                          aria-label={`Increase quantity of ${item.name}`}
                           className="px-3 py-1 text-foreground hover:bg-muted font-medium transition-colors"
                         >
                           +
                         </button>
                       </div>
 
-                      <div className="text-right">
-                        <div className="flex items-center justify-end gap-2">
+                      <div className="ml-auto text-right">
+                        <div className="flex flex-wrap items-center justify-end gap-x-2">
                           {hasItemDiscount && (
                             <span className="text-sm text-muted-foreground line-through text-red-400">
                               ₹{(item.price * item.quantity).toFixed(2)}

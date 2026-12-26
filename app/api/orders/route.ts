@@ -17,6 +17,7 @@ import { CART_TOKEN_COOKIE, addCartRef, getOrCreateActiveCart, markCartConverted
 import { getActiveFlashSaleMap } from "@/lib/flashSale";
 import { resolveCurrentPrice } from "@/lib/pricing";
 import { isHiddenSize } from "@/lib/product-packs";
+import { newCodTracking } from "@/lib/cod-status";
 import { validateCouponServerSide, redeemCoupon } from "@/lib/coupon-server";
 import { CUSTOMER_ORDER_PROJECTION, ownedOrdersFilter } from "@/lib/order-access";
 
@@ -250,6 +251,7 @@ const realShippingBreakdown = shippingBreakdown ?? {
       totalTaxableValue: Math.round(totalTaxableValue * 100) / 100,
       totalGstAmount: Math.round(totalGstAmount * 100) / 100,
       cartId: orderCart?._id,
+      ...((paymentMethod || "cod") === "cod" && { codTracking: newCodTracking() }),
     });
 
     if ((paymentMethod || "cod") === "cod") {
